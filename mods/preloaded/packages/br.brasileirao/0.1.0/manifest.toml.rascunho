@@ -1,0 +1,59 @@
+# RASCUNHO do pacote do mod Brasileirão (Séries A e B 2026).
+# Fica com extensão .rascunho até termos o disco: sem os hashes e endereços
+# reais, um manifest.toml válido não pode existir, e o build copiaria um
+# pacote quebrado para mods/bundled.
+#
+# Para ativar: preencher os campos TODO, gerar os arquivos em assets/ a
+# partir de mods/brasileirao/dados e renomear para manifest.toml.
+# Referência: psxrecomp/psxmod.md e psxrecomp/docs/MOD_PACKAGES.md.
+
+format_version = 15
+id = "br.brasileirao"
+version = "0.1.0"
+name = "Brasileirão 2026 (Séries A e B)"
+author = "luccamigo"
+description = "Troca clubes, elencos, uniformes, escudos e atributos pelos 40 clubes das Séries A e B de 2026."
+license = "MIT"
+resolver = "declarative"
+save_compatibility = "isolated"
+
+[[target]]
+game_id = "SLPM-87056"
+disc_sha256 = "TODO_SHA256_DO_BIN_ORIGINAL"
+
+# Hash dos arquivos do disco que o mod altera (descobrir com o disco).
+# [target.disc_files]
+# "TODO_ARQUIVO_DE_TIMES.BIN" = "TODO_SHA256"
+
+[[feature]]
+id = "clubes"
+name = "Clubes e elencos"
+description = "Nomes dos clubes, siglas e jogadores."
+group = "Brasileirão"
+default_enabled = false
+channel = "developer"
+
+[[feature]]
+id = "uniformes"
+name = "Uniformes e escudos"
+description = "Cores e texturas das camisas e escudos dos clubes."
+group = "Brasileirão"
+default_enabled = false
+channel = "developer"
+
+[[feature]]
+id = "atributos"
+name = "Atributos dos jogadores"
+description = "Habilidades estimadas a partir do valor de mercado, ajustáveis à mão."
+group = "Brasileirão"
+default_enabled = false
+channel = "developer"
+
+# Modelo de troca de dados (um por bloco alterado do disco):
+# [[overlay]]
+# feature = "clubes"
+# target = "disc_user"
+# offset = 0            # TODO: LBA * 2048 + posição do bloco de nomes
+# file = "assets/clubes.bin"
+# sha256 = "TODO"
+# expected_sha256 = "TODO_HASH_DO_TRECHO_ORIGINAL"
