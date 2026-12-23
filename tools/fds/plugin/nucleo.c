@@ -1,0 +1,291 @@
+/* Núcleo do FDS dentro do jogo: pacote, recarga ao vivo, eventos, comandos e modo de teste. */
+#include "fds.h"
+#include <ctype.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <unistd.h>
+#define Sleep(ms) usleep((ms) * 1000)
+#endif
+
+FdsSec *fds_sec; int fds_nsec;
+int fds_ligado;
+
+static const FdsModulo *const modulos[] = { &fds_gameplay };
+#define NMOD ((int)(sizeof modulos / sizeof *modulos))
+
+static char *texto;                     /* projeto.fds inteiro; as seções apontam para dentro dele */
+static uint32_t quadro;
+static FILE *eventos;
+static int cpu_x_cpu;
+static int piloto, time_a, time_b, levou;   /* ver "piloto" */
+
+/* ---- arquivos ---- */
+#ifdef _WIN32
+static wchar_t pasta[1024];
+static void acha_pasta(void) {
+    DWORD n = GetEnvironmentVariableW(L"FDS_PACOTE", pasta, 900);
+    if (n && n < 900) return;
+    n = GetModuleFileNameW(NULL, pasta, 900);
+    while (n && pasta[n - 1] != L'\\' && pasta[n - 1] != L'/') n--;
+    wcscpy(pasta + n, L"fds");
+}
+static int caminho(const char *nome, wchar_t *out) {
+    wchar_t w[512];
+    if (!pasta[0]) acha_pasta();
+    if (strstr(nome, "..") || strchr(nome, ':') || !MultiByteToWideChar(CP_UTF8, 0, nome, -1, w, 512)) return 0;
+    return swprintf(out, 1536, L"%ls\\%ls", pasta, w) > 0;
+}
+FILE *fds_abre(const char *nome, const char *modo) {
+    wchar_t c[1536], m[8]; int i = 0;
+    if (!caminho(nome, c)) return NULL;
+    for (; modo[i] && i < 7; i++) m[i] = (wchar_t)modo[i];
+    m[i] = 0;
+    return _wfopen(c, m);
+}
+static int64_t carimbo(void) {          /* muda quando o arquivo muda; 0 = não existe */
+    wchar_t c[1536]; WIN32_FILE_ATTRIBUTE_DATA d;
+    if (!caminho("projeto.fds", c) || !GetFileAttributesExW(c, GetFileExInfoStandard, &d)) return 0;
+    return ((int64_t)d.ftLastWriteTime.dwHighDateTime << 32 | d.ftLastWriteTime.dwLowDateTime) ^ d.nFileSizeLow;
+}
+#else
+static void caminho(const char *nome, char *out, size_t cap) { const char *p = getenv("FDS_PACOTE"); snprintf(out, cap, "%s/%s", p ? p : "fds", nome); }
+FILE *fds_abre(const char *nome, const char *modo) { char c[1536]; if (strstr(nome, "..")) return NULL; caminho(nome, c, sizeof c); return fopen(c, modo); }
+static int64_t carimbo(void) { char c[1536]; struct stat s; caminho("projeto.fds", c, sizeof c); return stat(c, &s) ? 0 : (int64_t)s.st_mtime ^ ((int64_t)s.st_size << 40); }
+#endif
+
+uint8_t *fds_le(const char *nome, uint32_t *tam) {
+    FILE *f = fds_abre(nome, "rb"); long n; uint8_t *b;
+    if (tam) *tam = 0;
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET);
+    b = n >= 0 && n < 256 << 20 ? malloc((size_t)n + 1) : NULL;
+    if (b && fread(b, 1, (size_t)n, f) == (size_t)n) { b[n] = 0; if (tam) *tam = (uint32_t)n; }
+    else { free(b); b = NULL; }
+    fclose(f);
+    return b;
+}
+
+/* ---- pacote ---- */
+static char *apara(char *s) {
+    char *f;
+    while (isspace((unsigned char)*s)) s++;
+    for (f = s + strlen(s); f > s && isspace((unsigned char)f[-1]);) *--f = 0;
+    return s;
+}
+
+static void solta(void) {
+    for (int i = 0; i < fds_nsec; i++) free(fds_sec[i].par);
+    free(fds_sec); free(texto);
+    fds_sec = NULL; fds_nsec = 0; texto = NULL; fds_ligado = 0;
+}
+
+static int interpreta(void) {
+    int cs = 0, cp = 0;
+    char *l = texto;
+    if (!strncmp(l, "\xEF\xBB\xBF", 3)) l += 3;
+    while (l && *l) {
+        char *prox = strchr(l, '\n'), *ig;
+        if (prox) *prox++ = 0;
+        l = apara(l);
+        if (*l == '[' && l[strlen(l) - 1] == ']') {
+            l[strlen(l) - 1] = 0;
+            if (fds_nsec == cs) { FdsSec *n = realloc(fds_sec, (size_t)(cs = cs ? cs * 2 : 32) * sizeof *n); if (!n) return 0; fds_sec = n; }
+            fds_sec[fds_nsec++] = (FdsSec){ apara(l + 1), NULL, 0 }; cp = 0;
+        } else if (*l && *l != '#' && *l != ';' && fds_nsec && (ig = strchr(l, '='))) {
+            FdsSec *s = &fds_sec[fds_nsec - 1];
+            *ig = 0;
+            if (s->n == cp) { FdsPar *n = realloc(s->par, (size_t)(cp = cp ? cp * 2 : 8) * sizeof *n); if (!n) return 0; s->par = n; }
+            s->par[s->n++] = (FdsPar){ apara(l), apara(ig + 1) };
+        }
+        l = prox;
+    }
+    return fds_nsec > 0;
+}
+
+const FdsSec *fds_acha(const char *nome, int i) {
+    for (int k = 0; k < fds_nsec; k++) if (!strcmp(fds_sec[k].nome, nome) && !i--) return &fds_sec[k];
+    return NULL;
+}
+const char *fds_txt(const FdsSec *s, const char *chave, const char *padrao) {
+    for (int i = 0; s && i < s->n; i++) if (!strcmp(s->par[i].chave, chave)) return s->par[i].valor;
+    return padrao;
+}
+int fds_num(const FdsSec *s, const char *chave, int padrao) {
+    const char *t = fds_txt(s, chave, NULL); char *f; long v;
+    if (!t || !*t) return padrao;
+    v = strtol(t, &f, 0);
+    return f == t ? padrao : (int)v;
+}
+int fds_lista(const char *t, int *out, int max) {
+    int n = 0; char *f;
+    while (t && *t && n < max) {
+        long v = strtol(t, &f, 0);
+        if (f == t) { t++; continue; }
+        out[n++] = (int)v; t = f;
+    }
+    return n;
+}
+
+/* ---- eventos ---- */
+static void escreve_evento(const char *tipo, const char *extra) {
+    if (!eventos) return;
+    fprintf(eventos, "{\"t\":%u,\"tipo\":\"%s\"", (unsigned)quadro, tipo);
+    if (fds_partida()) fprintf(eventos, ",\"relogio\":%d,\"tempo\":%d,\"placar\":[%d,%d]", r32(RELOGIO), r8(TEMPO), r8(GOLS), r8(GOLS + 1));
+    if (extra && *extra) fprintf(eventos, ",%s", extra);
+    fputs("}\n", eventos); fflush(eventos);
+}
+void fds_evento(const char *tipo, const char *fmt, ...) {
+    char b[600] = ""; va_list a;
+    if (!eventos) return;
+    if (fmt) { va_start(a, fmt); vsnprintf(b, sizeof b, fmt, a); va_end(a); }
+    escreve_evento(tipo, b);
+}
+void fds_erro(const char *fmt, ...) {
+    char b[400], e[500]; va_list a; int n = 0;
+    va_start(a, fmt); vsnprintf(b, sizeof b, fmt, a); va_end(a);
+    n = snprintf(e, sizeof e, "\"texto\":\"");
+    for (char *p = b; *p && n < 490; p++) { if (*p == '"' || *p == '\\') e[n++] = '\\'; e[n++] = (unsigned char)*p < 32 ? ' ' : *p; }
+    e[n++] = '"'; e[n] = 0;
+    escreve_evento("erro", e);
+}
+
+static int64_t visto = -1;
+static void carrega(void) {
+    solta(); visto = carimbo();
+    texto = (char *)fds_le("projeto.fds", NULL);
+    if (texto) {
+        fds_ligado = interpreta() && fds_num(fds_acha("projeto", 0), "formato", 0) == 1;
+        if (fds_ligado && !eventos) eventos = fds_abre("eventos.jsonl", "wb");
+        if (!fds_ligado) { fds_erro("projeto.fds invalido ou de outra versao"); solta(); }
+    }
+    cpu_x_cpu = fds_num(fds_acha("teste", 0), "cpu_x_cpu", 0);
+    time_a = fds_num(fds_acha("teste", 0), "time_a", -1); time_b = fds_num(fds_acha("teste", 0), "time_b", -1);
+    if (fds_num(fds_acha("teste", 0), "partida", 0) && !levou) { levou = 1; piloto = 1; }
+    for (int i = 0; i < NMOD; i++) if (modulos[i]->carrega) modulos[i]->carrega();
+    if (fds_ligado) fds_evento("carregou", "\"secoes\":%d", fds_nsec);
+}
+
+/* ---- comandos do Studio ---- o servidor de depuração pode atender na linha do jogo (entre dois quadros)
+ * ou em outra; no segundo caso o pedido espera o próximo quadro. */
+static volatile long pedido;            /* 0 livre, 1 escrevendo, 2 pronto, 3 respondido */
+static unsigned long linha_jogo;
+static char ped_arg[1024], ped_resp[1024];
+#ifdef _WIN32
+#define LINHA() GetCurrentThreadId()
+#define TROCA_SE(p, de, para) (InterlockedCompareExchange(p, para, de) == (de))
+#else
+#include <pthread.h>
+#define LINHA() ((unsigned long)pthread_self())
+#define TROCA_SE(p, de, para) __sync_bool_compare_and_swap(p, de, para)
+#endif
+
+static int atende_nucleo(const char *a, char *r, int cap) {
+    if (!strcmp(a, "estado"))
+        return snprintf(r, cap, "{\"pacote\":%d,\"secoes\":%d,\"quadro\":%u,\"partida\":%d,\"modo\":%d,\"times\":[%d,%d],\"fase\":%d,\"subfase\":%d,\"tempo\":%d,\"relogio\":%d,\"placar\":[%d,%d],\"cpu_x_cpu\":%d}",
+            fds_ligado, fds_nsec, (unsigned)quadro, fds_partida(), r8(MODO), r8(TIMES), r8(TIMES + 1), r8(FASE), r8(SUBFASE), r8(TEMPO), r32(RELOGIO), r8(GOLS), r8(GOLS + 1), cpu_x_cpu);
+    if (!strcmp(a, "recarrega")) { carrega(); return snprintf(r, cap, "{\"pacote\":%d,\"secoes\":%d}", fds_ligado, fds_nsec); }
+    if (!strncmp(a, "cpu ", 4)) { cpu_x_cpu = atoi(a + 4); return snprintf(r, cap, "{\"cpu_x_cpu\":%d}", cpu_x_cpu); }
+    return 0;
+}
+
+static void atende(void) {
+    int n;
+    if (pedido != 2) return;
+    ped_resp[0] = 0;
+    n = atende_nucleo(ped_arg, ped_resp, sizeof ped_resp);
+    for (int i = 0; !n && i < NMOD; i++) if (modulos[i]->comando) n = modulos[i]->comando(ped_arg, ped_resp, sizeof ped_resp);
+    if (!n) snprintf(ped_resp, sizeof ped_resp, "{\"erro\":\"pedido desconhecido\"}");
+    TROCA_SE(&pedido, 2, 3);
+}
+
+static int comando(const char *arg, char *resp, int cap) {
+    if (!TROCA_SE(&pedido, 0, 1)) { snprintf(resp, cap, "{\"erro\":\"ocupado\"}"); return -2; }
+    snprintf(ped_arg, sizeof ped_arg, "%s", arg ? arg : "");
+    TROCA_SE(&pedido, 1, 2);
+    if (LINHA() == linha_jogo) atende();
+    for (int i = 0; i < 400 && pedido != 3; i++) Sleep(5);
+    if (pedido != 3 && TROCA_SE(&pedido, 2, 0)) { snprintf(resp, cap, "{\"erro\":\"jogo parado\"}"); return -3; }
+    snprintf(resp, cap, "%s", ped_resp);
+    pedido = 0;
+    return 0;
+}
+
+/* ---- partida ---- */
+int fds_partida(void) { return psx_mod_read_word(0x80084438u) == 0x3C038007u && psx_mod_read_word(0x80084E34u) == 0x27BDFFE0u; }
+
+int fds_sorte(int n) { static uint32_t s = 2463534242u; s ^= s << 13; s ^= s >> 17; s ^= s << 5; return n > 0 ? (int)(s % (uint32_t)n) : 0; }
+
+/* Sem controle em nenhuma vaga, o próprio jogo usa a inteligência dele nos dois times. */
+static void solta_controles(void) {
+    static const uint8_t vagas[] = { 0xD9, 0xDA, 0xDB, 0xDC, 0xE9, 0xEA, 0xEB, 0xEC, 0xED, 0xEE, 0xEF, 0xF0, 0xF1, 0xF2 };
+    if (r8(MODO) == 4 || r8(MODO) == 6) return;
+    for (int i = 0; i < (int)sizeof vagas; i++) w8(0x80075800u + vagas[i], 0xFF);
+    /* bola parada: quem cobra espera o botão enquanto a ficha disser que é de um controle */
+    if (r8(SUBFASE) != 1) for (int i = 1; i < 23; i++) { uint32_t p = fds_jog(i); if (!r8(p + 0x334)) w8(p + 0x334, 1); w8(p + J_CTRL, 4); }
+}
+
+/* ---- piloto ---- leva do início do jogo até a partida apertando os botões que confirmam cada tela.
+ * [teste] partida = 1, time_a, time_b (números do jogo; -1 = o que a tela oferecer), tempo_a/b... */
+static int pilota(const PSXModPadFrame *e, PSXModPadOutput *s) {
+    int f = quadro % 50;                /* botões: 0 = apertado */
+    (void)e;
+    if (!piloto) return 0;
+    if (f < 4) s->buttons &= ~(1u << 13);
+    else if (f >= 25 && f < 29) s->buttons &= ~(1u << 3);
+    return 1;
+}
+static void anda_piloto(void) {
+    static const PSXModPadTransform t = { sizeof t, 0xF, PSX_MOD_PAD_DUALSHOCK, pilota };
+    static int ligado;
+    if (piloto != ligado) { psx_mod_set_pad_transform(0, piloto ? &t : NULL); ligado = piloto; }
+    if (!piloto) return;
+    if (fds_partida() && r8(FASE) == 6 && r32(RELOGIO) > 0) { piloto = 0; fds_evento("piloto", "\"chegou\":1"); return; }
+    if (r8(MODO) != 0) return;
+    if (r8(FASE) == 4 || (r8(FASE) == 5 && !fds_partida())) {
+        if (time_a >= 0) w8(TIMES, (uint8_t)time_a);
+        if (time_b >= 0) w8(TIMES + 1, (uint8_t)time_b);
+    }
+}
+
+static void observa(void) {             /* transforma mudanças de estado em eventos */
+    static int antes, sub, gols[2], tempo, rel;
+    int p = fds_partida() && r32(RELOGIO) > 0 && r8(FASE);
+    if (p != antes) {
+        if (p) { gols[0] = r8(GOLS); gols[1] = r8(GOLS + 1); tempo = r8(TEMPO); sub = -1;
+                 fds_evento("partida", "\"modo\":%d,\"times\":[%d,%d]", r8(MODO), r8(TIMES), r8(TIMES + 1)); }
+        else fds_evento("fim", "\"final\":[%d,%d]", gols[0], gols[1]);
+        antes = p;
+    }
+    if (!p) return;
+    for (int i = 0; i < 2; i++) { int g = r8(GOLS + i); if (g != gols[i]) { gols[i] = g; if (g) fds_evento("gol", "\"lado\":%d", i); } }
+    if (r8(TEMPO) != tempo) { tempo = r8(TEMPO); fds_evento("tempo", NULL); }
+    if (r8(SUBFASE) != sub) { sub = r8(SUBFASE); fds_evento("lance", "\"subfase\":%d", sub); }
+    rel = r32(RELOGIO); (void)rel;
+}
+
+static void por_quadro(void) {
+    linha_jogo = LINHA();
+    if (quadro++ % 30 == 0 && carimbo() != visto) carrega();
+    atende();
+    if (!fds_ligado) return;
+    if (cpu_x_cpu && fds_partida()) solta_controles();
+    observa(); anda_piloto();
+    for (int i = 0; i < NMOD; i++) if (modulos[i]->quadro) modulos[i]->quadro();
+}
+
+static void ativa(void) {
+    psx_mod_register_command("fds", comando); carrega();
+}
+static void zera(void) { for (int i = 0; i < NMOD; i++) if (modulos[i]->zera) modulos[i]->zera(); }
+
+PSX_MOD_CONSTRUCTOR(registra_fds) {
+    psx_mod_register_activation_plugin(FDS, ativa);
+    psx_mod_register_session_reset_plugin(FDS, zera);
+    psx_mod_register_vblank_plugin(FDS, por_quadro);
+}

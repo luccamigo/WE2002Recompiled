@@ -1,0 +1,24 @@
+format_version = 11
+id = "br.fds"
+version = "1.0.0"
+name = "Football Development Studio"
+description = "Aplica no jogo o projeto aberto no Football Development Studio (pasta fds). Sem projeto, o jogo não muda."
+author = "luccamigo"
+license = "MIT"
+resolver = "declarative"
+save_compatibility = "shared"
+
+[[target]]
+game_id = "SLPM-87056"
+disc_sha256 = "c0379482cfce777d6f2cd82ce1ad5db04a530901afbc54fd1c808a4bf82f7953"
+
+[[feature]]
+id = "projeto"
+name = "Projeto do Studio"
+description = "Lê o projeto da pasta fds e aplica gameplay, dribles, animações, menus, áudio, carreira e estádios."
+group = "Studio"
+default_enabled = true
+
+[[plugin]]
+feature = "projeto"
+id = "br.fds.projeto"
