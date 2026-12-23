@@ -16,7 +16,7 @@
 FdsSec *fds_sec; int fds_nsec;
 int fds_ligado;
 
-static const FdsModulo *const modulos[] = { &fds_gameplay, &fds_remendos, &fds_imagens, &fds_blocos, &fds_dribles };
+static const FdsModulo *const modulos[] = { &fds_gameplay, &fds_remendos, &fds_imagens, &fds_blocos, &fds_dribles, &fds_cameras };
 #define NMOD ((int)(sizeof modulos / sizeof *modulos))
 
 static char *texto;                     /* projeto.fds inteiro; as seções apontam para dentro dele */
@@ -277,6 +277,7 @@ static void observa(void) {             /* transforma mudanças de estado em eve
     rel = r32(RELOGIO); (void)rel;
 }
 
+uint32_t fds_quadro(void) { return quadro; }
 static void por_quadro(void) {
     linha_jogo = LINHA();
     if (quadro++ % 30 == 0 && carimbo() != visto) carrega();

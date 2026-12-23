@@ -63,6 +63,7 @@ psxrecomp_add_game_runtime(psx-runtime
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/blocos.c"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/gameplay.c"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/dribles.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/cameras.c"
 )
 
 # MSVC: enable C11 atomics for the runtime sources that include <stdatomic.h>

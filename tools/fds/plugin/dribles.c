@@ -99,7 +99,7 @@ static int direcao(int x, int y) {      /* direção no campo do que a mão apon
     if (x * x + y * y < 60 * 60) return -1;
     u = r8(0x80137EB4u + cima[k]); r = r8(0x80137EB4u + direita[k]);
     double a = atan2(x, -y) * 128 / 3.14159265358979;       /* a partir de cima, sentido do relógio */
-    return (u + (int)floor((dif(r, u) > 0 ? a : -a) + .5)) & 255;
+    return (u + fds_camera_giro() + (int)floor((dif(r, u) > 0 ? a : -a) + .5)) & 255;
 }
 static struct { int x, y, n; } fita[16]; static int fita_n, fita_i, fita_seg;     /* analógico (e botão segurado) virtual do ensaio */
 static int manche(int c, uint8_t s[4]) {
@@ -143,8 +143,8 @@ static int bate_gesto(const Drible *d, int c, int frente, int esp, int inteiro) 
     return 0;
 }
 
-static int segurados(uint32_t p) { int c = r8(p + J_CTRL); return c < 4 ? (uint16_t)r16(0x8007583Cu + 4u * c) : 0; }
-static int apertados(uint32_t p) { int c = r8(p + J_CTRL); return c < 4 ? (uint16_t)r16(0x80075840u + 4u * c) : 0; }
+static int segurados(uint32_t p) { int c = r8(p + J_CTRL); return c < 4 ? (uint16_t)r16(0x8007583Cu + 8u * c) : 0; }
+static int apertados(uint32_t p) { int c = r8(p + J_CTRL); return c < 4 ? (uint16_t)r16(0x80075840u + 8u * c) : 0; }
 
 static int pode(const Drible *d, uint32_t p) { return fds_anim(d->anim) && hab_drible(p) >= d->dri && r32(p + J_VEL) * 100 >= d->vel_min * r8(p + 0x34D); }
 
@@ -199,7 +199,7 @@ static int anda(CPUState *cpu, int id, uint32_t p) {        /* um passo do rotei
     if (d->cancela) {                                       /* passe ou chute pedido no meio sai assim que o drible deixa */
         if (apertados(p) & 0xF0) ativo[id].tecla = apertados(p);
         if (ativo[id].tecla && t >= d->cancela) {
-            w16(0x80075840u + 4u * r8(p + J_CTRL), ativo[id].tecla); w8(DONO, (uint8_t)id); w8(p + J_ESPELHO, 0);
+            w16(0x80075840u + 8u * r8(p + J_CTRL), ativo[id].tecla); w8(DONO, (uint8_t)id); w8(p + J_ESPELHO, 0);
             larga(id, p, "cancelado"); w8(p + J_PASSO, 2); return 0;
         }
     }
