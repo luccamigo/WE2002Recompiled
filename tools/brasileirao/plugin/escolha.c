@@ -83,7 +83,7 @@ static int serie_a(int t) {             /* a mesma ordem de slots() em build_mod
 static void le_nome(int t, char *s, int max) {
     const uint32_t p = psx_mod_read_word(NOMES + 4u * (uint32_t)t);
     int i = 0;
-    if (p >= 0x80000000u && p < 0x80200000u) for (; i < max - 1; i++) if (!(s[i] = (char)psx_mod_read_byte(p + (uint32_t)i))) break;
+    if ((p >= 0x80000000u && p < 0x80200000u) || p >> 20 == 0x9F0u) for (; i < max - 1; i++) if (!(s[i] = (char)psx_mod_read_byte(p + (uint32_t)i))) break;
     s[i] = 0;
 }
 

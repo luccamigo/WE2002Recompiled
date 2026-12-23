@@ -34,9 +34,10 @@
 
 typedef struct { uint32_t off, len; const uint8_t *orig; } Trecho;
 typedef struct {
-    uint32_t lba, setores, copia;       /* copia = LBA dos dados originais (0 = só RAM) */
+    char nome[25];
+    uint32_t lba, setores, tam, copia;       /* copia = LBA dos dados originais (0 = só RAM) */
     uint32_t base;                      /* endereço na RAM, ou 0 */
-    uint8_t *mod;                       /* bytes do mod, só para quem fica na RAM ou na VRAM */
+    uint8_t *mod;                       /* bytes do mod */
     int vram;
     Trecho *tr; uint32_t ntr;
 } Arquivo;
@@ -50,6 +51,20 @@ static FILE *diario;
 static uint32_t u32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 
 static int original_ligado(void) { return test_end && psx_mod_read_byte(test_end) != test_mod; }
+
+/* Para o FDS: diz se os times originais estão ligados e põe em `b` o arquivo como o jogo o vê agora.
+ * Depois da ativação, ler o arquivo pelo nome devolve sempre a cópia original. */
+int brasileirao_arquivo(const char *nome, uint8_t *b, uint32_t tam) {
+    const int orig = original_ligado();
+    for (uint32_t i = 0; b && i < narq; i++) {
+        if (strcmp(arq[i].nome, nome)) continue;
+        memcpy(b, arq[i].mod, tam < arq[i].tam ? tam : arq[i].tam);
+        if (!orig) return 0;
+        for (uint32_t k = 0; k < arq[i].ntr; k++)
+            if (arq[i].tr[k].off + arq[i].tr[k].len <= tam) memcpy(b + arq[i].tr[k].off, arq[i].tr[k].orig, arq[i].tr[k].len);
+    }
+    return orig;
+}
 
 static void limpa(void) {
     for (uint32_t i = 0; i < narq; i++) { free(arq[i].mod); free(arq[i].tr); }
@@ -72,11 +87,11 @@ static int carrega(const char *caminho) {
     for (uint32_t i = 0; i < n; i++) {
         if (fim - p < 32) return 0;
         Arquivo *a = &arq[narq++];
-        char nome[25] = ""; memcpy(nome, p, 24);
+        char *nome = a->nome; memcpy(nome, p, 24);
         a->base = u32(p + 24); a->ntr = u32(p + 28); p += 32;
         uint32_t t = 0;
         if (!psx_mod_disc_file_extent(nome, &a->lba, &t) || !t) return 0;
-        a->setores = (t + 2047) / 2048;
+        a->tam = t; a->setores = (t + 2047) / 2048;
         a->vram = !strcmp(nome, "BIN/DAT2D.BIN");
         a->mod = malloc(t); a->tr = calloc(a->ntr ? a->ntr : 1, sizeof *a->tr);
         uint8_t *orig = malloc(t);
@@ -97,7 +112,6 @@ static int carrega(const char *caminho) {
         /* O executável não muda de lugar: a BIOS o procura pelo diretório do disco. */
         if (ok && strncmp(nome, "SLPM", 4)) ok = psx_mod_replace_disc_file(nome, orig, t, &a->copia);
         free(orig);
-        if (!a->base && !a->vram) { free(a->mod); a->mod = NULL; }
         if (!ok) return 0;
     }
     return test_end != 0;

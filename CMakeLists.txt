@@ -58,6 +58,7 @@ psxrecomp_add_game_runtime(psx-runtime
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/brasileirao/plugin/larga.c"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/traducao/plugin/ptbr.c"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/nucleo.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/remendos.c"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/gameplay.c"
 )
 
