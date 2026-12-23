@@ -42,6 +42,10 @@ overlay_cache = true
 [video]
 renderer = "opengl"
 aspect_ratio = "4:3"
+# Sem limite de distância entre o vértice preciso e o arredondado: com o padrão (0.5) a maioria dos
+# vértices dos jogadores era recusada e o corpo mudava de forma a cada quadro.
+pgxp_tolerance = -1.0
+pgxp_position_fallback = false
 
 [controller]
 default_mode = "digital"
@@ -52,3 +56,7 @@ default_mode = "digital"
 require_cue = true
 required_tracks = 9
 required_disc_fp = "b93cd18b0ec42a10e2d6487ef20312f734696ace01070234e29479a4f9800570"
+
+# Tela larga (opção do mod): a faixa nova é limpa junto com o fundo.
+[widescreen]
+clear_reveal = true

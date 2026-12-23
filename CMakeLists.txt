@@ -53,7 +53,24 @@ psxrecomp_add_game_runtime(psx-runtime
     GEN_MARKER "generated/SLPM_870.56_dispatch.c"
     GEN_FULL_GLOB "generated/SLPM_870.56_full_*.c"
     CODEGEN_SETUP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/codegen_setup.c"
+    EXTRAS_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/tools/brasileirao/plugin/bancos.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/brasileirao/plugin/escolha.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/brasileirao/plugin/larga.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/traducao/plugin/ptbr.c"
 )
+
+# MSVC: enable C11 atomics for the runtime sources that include <stdatomic.h>
+# (the framework only does this for audio_trace.c) and supply the GCC atomic
+# builtins used by the GL renderer. No framework file is modified.
+if(MSVC)
+    foreach(_src debug_server gpu_gl_renderer guest_tty host_overlay host_span_ring
+                 latency_ring render_thread starvation_ring)
+        set_property(SOURCE "${PSXRECOMP_ROOT}/runtime/src/${_src}.c"
+            APPEND PROPERTY COMPILE_OPTIONS /experimental:c11atomics)
+    endforeach()
+    set_property(SOURCE "${PSXRECOMP_ROOT}/runtime/src/gpu_gl_renderer.c"
+        APPEND PROPERTY COMPILE_OPTIONS "/FI${CMAKE_CURRENT_SOURCE_DIR}/tools/compat/msvc_atomics.h")
+endif()
 
 # Stage runtime configs next to the exe for direct build/ launches. Only copy
 # files that exist — never fail POST_BUILD when game_options.toml is absent.

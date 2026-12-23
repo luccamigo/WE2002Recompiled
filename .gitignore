@@ -97,3 +97,12 @@ starvation_dump.jsonl
 !/Windows/disc/
 /Windows/disc/*
 !/Windows/disc/LEIA-ME.txt
+
+# Adaptadores próprios de compilador
+!tools/compat/*.h
+
+# Fonte (Roboto Condensed, OFL) e textos em português, exigidos pela compilação
+!tools/traducao/plugin/*.h
+
+# Saída do mod: tem partes do jogo original
+/mods/brasileirao/build/

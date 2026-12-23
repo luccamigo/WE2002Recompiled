@@ -1,0 +1,24 @@
+format_version = 11
+id = "br.traducao"
+version = "1.1.0"
+name = "Jogo em português"
+description = "Menus, ajudas e avisos do jogo em português do Brasil. A narração continua a original."
+author = "luccamigo"
+license = "MIT"
+resolver = "declarative"
+save_compatibility = "shared"
+
+[[target]]
+game_id = "SLPM-87056"
+disc_sha256 = "c0379482cfce777d6f2cd82ce1ad5db04a530901afbc54fd1c808a4bf82f7953"
+
+[[feature]]
+id = "textos"
+name = "Textos em português"
+description = "Troca os textos na hora de desenhar, com acentos. Não altera o disco nem os saves."
+group = "Idioma"
+default_enabled = true
+
+[[plugin]]
+feature = "textos"
+id = "br.traducao.ptbr"
