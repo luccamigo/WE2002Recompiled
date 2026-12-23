@@ -171,3 +171,10 @@ Endereços de RAM com SELECT.BIN carregado em 0x8007EB38.
 - Forças: SELECT.BIN +0x45FF0 (RAM 0x800C4B28), 5 bytes por time (ataque, defesa, força, velocidade, técnica), barra = valor + 1. `build_mod.py` calcula as dos clubes pelos elencos, na escala das 54 seleções.
 - Só o Amistoso usa a tela nova. Pênaltis, Liga, Copa e Master League seguem com a original.
 - Limitação: carregar um estado salvo do emulador perde os escudos em alta até reabrir o jogo (aparecem os pequenos).
+
+## Cabelo e chuteiras apagados pela tela larga
+- As figuras do cabelo e das chuteiras ficam na memória de vídeo em x 512..543, y 256..383, e sobem uma única vez, na abertura.
+- Na saída da abertura o jogo chama `ClearImage` (0x8003913C) com a área (384, 0, 96, 480). Ela não é múltipla de 64, então
+  a biblioteca limpa com um retângulo comum, e o runtime em tela larga empurra 64 pontos o que encosta na direita (regra do
+  placar): apagava 448..543. `larga.c` troca essa limpeza pelo preenchimento da GPU, que não passa por essa regra.
+- Visual automático dos jogadores: `visual()` no `build_mod.py`, sorteado pelo nome, sem relação com a pessoa real.

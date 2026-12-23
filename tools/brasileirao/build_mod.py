@@ -242,6 +242,25 @@ def forcas(orig, sel, vagas):
                      for n, r, b in zip(notas(sel, t), notas_ref, barras_ref)) for t in vagas}
 
 
+# Visual de quem não foi editado: variado, sempre o mesmo para o mesmo nome e sem relação com a aparência
+# real da pessoa. Igual a packages/core/src/default-look.ts do Studio. (primeiro bit, largura, opções)
+VISUAL = ((32, 2, (0, 0, 0, 1, 1, 1, 2, 2, 2, 3)), (13, 4, (0, 0, 0, 0, 0, 0, 1, 2, 5, 5)),
+          (4, 5, (0, 20, 21, 27, 24, 18, 22, 9, 17, 26, 3, 11, 0, 20, 21, 14)),
+          (9, 4, (0, 0, 0, 0, 0, 0, 1, 1, 1, 2)), (91, 3, (0, 0, 0, 0, 1, 2, 3, 5, 6, 7)))
+
+
+def visual(nome):
+    """[(bit, largura, valor)] do visual automático."""
+    h = 0x811C9DC5
+    for b in nome.encode():
+        h = (h ^ b) * 0x01000193 & 0xFFFFFFFF
+    out = [(17, 3, 0)]
+    for bit, larg, op in VISUAL:
+        h = (h ^ h >> 15) * 0x01000193 & 0xFFFFFFFF
+        out.append((bit, larg, op[(h >> 16) % len(op)]))
+    return out
+
+
 def registro(orig, j, num):
     v = int.from_bytes(orig, 'little')
     def put(bit, width, val):
@@ -252,6 +271,8 @@ def registro(orig, j, num):
     put(20, 6, max(0, min(63, alt - 148)))
     put(26, 5, num - 1)
     put(94, 1, 1 if j['pe'] == 'esquerdo' else 0)
+    for campo in visual(j['nome']):
+        put(*campo)
     for k, val in j['_campos'].items():
         put(BIT[k], 3, val)
     return v.to_bytes(12, 'little')

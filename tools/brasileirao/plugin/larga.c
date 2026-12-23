@@ -7,6 +7,7 @@
  * A mudança é no próprio pacote e é idempotente: a coordenada nova já não encosta na borda antiga. */
 #include "mod_plugins.h"
 #include "cpu_state.h"
+#include "gpu.h"
 #include "pgxp.h"
 #include "pgxp_session.h"
 #include <stdio.h>
@@ -16,6 +17,8 @@
 #define PLUGIN "br.brasileirao.bancos"
 #define DRAW_OTAG 0x800395ACu
 #define PUT_DRAW_ENV 0x8003961Cu
+#define CLEAR_IMAGE 0x8003913Cu
+#define DRAW_SYNC 0x80038FB8u
 #define LARGURA_CAMPO 0x80061CE8u
 #define ARENA 2048u                     /* cópias da chuva (256) e da chapa de metal (o resto) */
 #define FOLGA 2                         /* sobra além da borda nova */
@@ -238,6 +241,20 @@ static int ambiente(struct CPUState *cpu) {
     return 0;
 }
 
+/* ClearImage(área, r, g, b). Área que não é múltipla de 64 o jogo limpa com um retângulo comum, e o runtime
+ * trata o que encosta na direita da tela como peça do placar: empurra 64 pontos e apaga o cabelo e as chuteiras,
+ * que sobem para x = 512 uma única vez, na abertura. O preenchimento da GPU faz o mesmo sem passar por lá. */
+static int limpa_area(struct CPUState *cpu) {
+    uint32_t p = psx_mod_read_word(cpu->gpr[4]), t = psx_mod_read_word(cpu->gpr[4] + 4);
+    int x = px(p), y = py(p), w = px(t), h = py(t);
+    if (!larga || !((x | w) & 63) || (x | w) & 15 || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 1008 || y + h > 511) return 0;
+    uint32_t cor = (cpu->gpr[5] & 0xFF) | (cpu->gpr[6] & 0xFF) << 8 | (cpu->gpr[7] & 0xFF) << 16;
+    psx_mod_call_guest(cpu, DRAW_SYNC, cpu->gpr[31], 0, 0, 0, 0);
+    gpu_write_gp0(0x02000000u | cor); gpu_write_gp0(p); gpu_write_gp0(t);
+    cpu->gpr[2] = 0;
+    return 1;
+}
+
 void larga_ativa(void) {
     char v[16]; const char *w = getenv("WE_TELA_LARGA");
     larga = w ? *w == '1' : psx_mod_current_option_value("tela", v, sizeof v) && !strcmp(v, "larga");
@@ -258,6 +275,7 @@ void larga_ativa(void) {
 PSX_MOD_CONSTRUCTOR(brasileirao_larga) {
     psx_mod_register_function_override(PLUGIN ":larga", DRAW_OTAG, lista, NULL, 0, 0);
     psx_mod_register_function_override(PLUGIN ":ambiente", PUT_DRAW_ENV, ambiente, NULL, 0, 0);
+    psx_mod_register_function_override(PLUGIN ":limpa", CLEAR_IMAGE, limpa_area, NULL, 0, 0);
     psx_mod_register_function_override(PLUGIN ":campo1", 0x80014A20u, campo, NULL, 0, 0);
     psx_mod_register_function_override(PLUGIN ":campo2", 0x800155E8u, campo, NULL, 0, 0);
     psx_mod_register_function_override(PLUGIN ":campo3", 0x80015AB8u, campo, NULL, 0, 0);
