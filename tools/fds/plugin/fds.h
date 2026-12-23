@@ -89,7 +89,7 @@ typedef struct {
     void (*zera)(void);                 /* jogo reiniciado */
     int (*comando)(const char *arg, char *resp, int cap);      /* pedido do Studio; 0 = não é dele */
 } FdsModulo;
-extern const FdsModulo fds_gameplay, fds_remendos;
+extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens;
 
 /* função do jogo trocada; w = 4 primeiras instruções, para nunca agir sobre outro código no mesmo lugar */
 #define FDS_TROCA(rotulo, end, fn, ...) do { static const uint32_t w_[] = { __VA_ARGS__ }; \
