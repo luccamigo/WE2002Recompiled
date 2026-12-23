@@ -89,11 +89,12 @@ typedef struct {
     void (*zera)(void);                 /* jogo reiniciado */
     int (*comando)(const char *arg, char *resp, int cap);      /* pedido do Studio; 0 = não é dele */
 } FdsModulo;
-extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens, fds_blocos;
+extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens, fds_blocos, fds_dribles;
 
 /* ---- animações (blocos.c) ---- 0 a 203 do jogo; 204 em diante, as novas do projeto */
 uint32_t fds_anim(int id);              /* lista de quadros, ou 0 se não existe */
 int fds_anim_quadros(int id);
+int fds_dribla(CPUState *cpu, uint32_t ficha);   /* dribles.c: 1 = o passo deste jogador já foi feito */
 
 /* função do jogo trocada; w = 4 primeiras instruções, para nunca agir sobre outro código no mesmo lugar */
 #define FDS_TROCA(rotulo, end, fn, ...) do { static const uint32_t w_[] = { __VA_ARGS__ }; \

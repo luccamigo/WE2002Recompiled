@@ -71,6 +71,7 @@ static int age(CPUState *cpu) {         /* um passo de um jogador: aqui dentro e
     uint32_t p = cpu->gpr[4]; int c = v[CANSACO], id = r8(p + J_ID), antes, gasto, pct, pos[2], acao;
     if (v[DUR] != 100) c = c * 100 / v[DUR];
     if (id > 22) return 0;
+    if (fds_dribla(cpu, p)) return 1;
     pct = pct_corrida(p); acao = r8(p + J_ACAO);
     if (!correndo(acao)) pct = 100;
     if (c == 100 && pct == 100) return 0;
