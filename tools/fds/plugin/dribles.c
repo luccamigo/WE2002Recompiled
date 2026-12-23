@@ -30,7 +30,7 @@ static int setor(const char *t, int n) {        /* no sentido do giro do jogo; 8
     return -1;
 }
 
-static struct { int d, t, f0, esp, bx, bz, tecla; } ativo[23];         /* d = drible + 1 */
+static struct { int d, t, f0, esp, bx, bz, tecla; unsigned visto; } ativo[23];         /* d = drible + 1 */
 static struct { int t, dur, anim, vel, rumo; } abalo[23];
 static struct { int d, esp, ate; } espera[4];                      /* gesto reconhecido, à espera da bola */
 static struct { int d, esp, t; } quase[4];                          /* gesto que ainda pode virar outro maior */
@@ -101,11 +101,11 @@ static int direcao(int x, int y) {      /* direção no campo do que a mão apon
     double a = atan2(x, -y) * 128 / 3.14159265358979;       /* a partir de cima, sentido do relógio */
     return (u + (int)floor((dif(r, u) > 0 ? a : -a) + .5)) & 255;
 }
-static struct { int x, y, n; } fita[16]; static int fita_n, fita_i;       /* analógico virtual do ensaio */
+static struct { int x, y, n; } fita[16]; static int fita_n, fita_i, fita_seg;     /* analógico (e botão segurado) virtual do ensaio */
 static int manche(int c, uint8_t s[4]) {
     if (c || fita_i >= fita_n) return psx_mod_read_local_pad_sticks((uint32_t)c, s);
     s[2] = (uint8_t)fita[fita_i].x; s[3] = (uint8_t)fita[fita_i].y;
-    if (--fita[fita_i].n <= 0) fita_i++;
+    if (--fita[fita_i].n <= 0 && ++fita_i >= fita_n) fita_seg = 0;
     return 1;
 }
 static void le_analogico(int c) {
@@ -158,7 +158,7 @@ static void anima(uint32_t p, int id, int q) {
 static void comeca(int id, uint32_t p, int qual, int esp) {
     const Drible *d = &lista[qual]; uint32_t b = bola(); int f = r8(p + J_FRENTE);
     double dx = r16(b + J_X) - r16(p + J_X), dz = r16(b + J_Z) - r16(p + J_Z), c = cos(rad(f)), s = sin(rad(f));
-    ativo[id].d = qual + 1; ativo[id].t = ativo[id].tecla = 0; ativo[id].f0 = f; ativo[id].esp = esp ? -1 : 1;
+    ativo[id].d = qual + 1; ativo[id].t = ativo[id].tecla = 0; ativo[id].visto = 0; ativo[id].f0 = f; ativo[id].esp = esp ? -1 : 1;
     ativo[id].bx = (int)(dx * c + dz * s); ativo[id].bz = (int)(-dx * s + dz * c) * sentido();
     w8(p + 0x344, 1);                                       /* emenda suave com a animação que vinha */
     w8(p + J_ESPELHO, (uint8_t)((d->inverte != 0) ^ (esp != 0)));
@@ -169,9 +169,10 @@ static int reage(int id, uint32_t p, const Drible *d) {     /* marcadores à fre
     int f0 = ativo[id].f0, n = 0;
     for (int o = 1; o < 23; o++) {
         uint32_t q = fds_jog(o); double dx, dz; int chance;
-        if (o == 12 || o == 1 || r8(q + 1) == 0 || r8(q + J_LADO) == r8(p + J_LADO) || abalo[o].dur) continue;
+        if (o == 12 || o == 1 || r8(q + 1) == 0 || r8(q + J_LADO) == r8(p + J_LADO) || abalo[o].dur || (ativo[id].visto >> o & 1)) continue;
         dx = r16(q + J_X) - r16(p + J_X); dz = r16(q + J_Z) - r16(p + J_Z);
         if (dx * dx + dz * dz > (double)d->d_raio * d->d_raio || abs(dif(angulo(dx, dz), f0)) > d->d_abre) continue;
+        ativo[id].visto |= 1u << o;                         /* cada marcador é testado uma vez, quando entra no alcance */
         chance = d->d_chance + 8 * (hab_drible(p) - hab_defesa(q));
         int caiu = fds_sorte(100) < chance;
         fds_evento("marcador", "\"jogador\":%d,\"contra\":%d,\"caiu\":%d,\"chance\":%d", o, id, caiu, chance);
@@ -193,7 +194,7 @@ static void larga(int id, uint32_t p, const char *por) {
 static int anda(CPUState *cpu, int id, uint32_t p) {        /* um passo do roteiro; 0 = a rotina do jogo continua daqui */
     const Drible *d = &lista[ativo[id].d - 1]; uint32_t b = bola(); int t = ativo[id].t, s = sentido() * ativo[id].esp, dono = r8(DONO);
     int f0 = ativo[id].f0, frente, vel, q, nq; Chave k; double x, z, c0 = cos(rad(f0)), s0 = sin(rad(f0));
-    if (r8(SUBFASE) != 1 || r8(p + J_ACAO) != 2 || r8(p + J_PASSO) != 0x7F) { ativo[id].d = 0; fds_evento("drible_fim", "\"nome\":\"%s\",\"jogador\":%d,\"como\":\"interrompido\",\"passos\":%d", d->id, id, t); return 0; }
+    if (r8(SUBFASE) != 1 || r8(p + J_ACAO) != 2 || r8(p + J_PASSO) != 0x7F) { ativo[id].d = 0; fds_evento("drible_fim", "\"nome\":\"%s\",\"jogador\":%d,\"como\":\"interrompido\",\"passos\":%d,\"acao\":%d", d->id, id, t, r8(p + J_ACAO)); return 0; }
     if (dono && dono != id) { larga(id, p, "perdeu"); return 0; }
     if (d->cancela) {                                       /* passe ou chute pedido no meio sai assim que o drible deixa */
         if (apertados(p) & 0xF0) ativo[id].tecla = apertados(p);
@@ -202,7 +203,7 @@ static int anda(CPUState *cpu, int id, uint32_t p) {        /* um passo do rotei
             larga(id, p, "cancelado"); w8(p + J_PASSO, 2); return 0;
         }
     }
-    if (t == d->d_quando && d->d_raio) reage(id, p, d);
+    if (t >= d->d_quando && d->d_raio) reage(id, p, d);
     k = agora(d, t);
     frente = (f0 + k.giro * s) & 255;
     x = k.vel; z = k.lado * s;
@@ -253,6 +254,14 @@ static int abalado(CPUState *cpu, int id, uint32_t p) {     /* marcador que caiu
     return 1;
 }
 
+/* gancho de "este jogador tomou a bola do dono": quem caiu na finta fica no lugar e não toma */
+static int toma(CPUState *cpu) {
+    int id = r8(cpu->gpr[4] + J_ID);
+    if (id < 1 || id > 22 || !abalo[id].dur || !r8(DONO) || r8(DONO) == id) return 0;
+    cpu->gpr[2] = 1; return 1;
+}
+PSX_MOD_CONSTRUCTOR(registra_fds_dribles) { FDS_TROCA("toma", 0x800C4E48u, toma, 0x27BDFFD0u, 0xAFB20018u, 0x00809021u, 0x3C041F80u); }
+
 static int com_a_bola(int id, uint32_t p) {     /* dono, com a bola no chão e perto */
     uint32_t b = bola(); int a = r8(p + J_ACAO); double x = r16(b + J_X) - r16(p + J_X), z = r16(b + J_Z) - r16(p + J_Z);
     return r8(DONO) == id && id != 1 && id != 12 && a <= 2 && r16(b + J_Y) >= -0x60 && x * x + z * z < 0x200 * 0x200;
@@ -261,7 +270,7 @@ static int com_a_bola(int id, uint32_t p) {     /* dono, com a bola no chão e p
 static int marcador_perto(uint32_t p) {
     for (int o = 1; o < 23; o++) {
         uint32_t q = fds_jog(o); double x = r16(q + J_X) - r16(p + J_X), z = r16(q + J_Z) - r16(p + J_Z);
-        if (r8(q + J_LADO) != r8(p + J_LADO) && x * x + z * z < 520.0 * 520 && abs(dif(angulo(x, z), r8(p + J_FRENTE))) < 32 && o != 1 && o != 12) return 1;
+        if (r8(q + J_LADO) != r8(p + J_LADO) && x * x + z * z < 900.0 * 900 && abs(dif(angulo(x, z), r8(p + J_FRENTE))) < 56 && o != 1 && o != 12) return 1;
     }
     return 0;
 }
@@ -300,24 +309,24 @@ static void quadro(void) {              /* reconhece o gesto de cada controle e 
         for (int i = 1; i < 23; i++) if (r8(fds_jog(i) + J_CTRL) == c && r8(fds_jog(i) + 0x334) == 0 && r8(DONO) == i) id = i;
         if (!id) continue;
         p = fds_jog(id);
-        int fr = r8(p + J_FRENTE), seg = segurados(p);
+        int fr = r8(p + J_FRENTE), seg = segurados(p) | (c ? 0 : fita_seg);
         for (int i = 0; i < nd; i++) for (int e = 0; e <= (lista[i].espelha ? 1 : 0); e++) {
             const Drible *d = &lista[i]; int peso = d->np * 2 + (d->segura != 0);
             if (d->np && !(d->segura & ~seg) && peso > np && bate_gesto(d, c, fr, e, 1)) { np = peso; melhor = i; esp = e; }
         }
         if (melhor >= 0) { quase[c].d = melhor + 1; quase[c].esp = esp; quase[c].t = relogio; }
         if (!quase[c].d) continue;
-        /* se este gesto também é o começo de outro mais longo, espera o analógico voltar ao centro ou o tempo passar */
-        for (int i = 0; i < nd; i++) for (int e = 0; e <= (lista[i].espelha ? 1 : 0); e++) {
+        /* se este gesto também é o começo de outro mais longo, espera o analógico voltar ao centro (e, se o outro passa pelo centro, mais um instante) ou o tempo passar */
+        for (int i = 0, k; i < nd; i++) for (int e = 0; e <= (lista[i].espelha ? 1 : 0); e++) {
             const Drible *d = &lista[i], *q = &lista[quase[c].d - 1];
-            if (d->np > q->np && !(d->segura & ~seg) && bate_gesto(d, c, fr, e, 0) >= q->np) mais = 1;
+            if (d->np > q->np && !(d->segura & ~seg) && (k = bate_gesto(d, c, fr, e, 0)) >= q->np && k - q->np + 1 > mais) mais = k > q->np ? 2 : 1;
         }
-        if (mais && hist[c].ult >= 0 && relogio - quase[c].t < lista[quase[c].d - 1].janela) { if (melhor >= 0) quase[c].t = hist[c].t[(hist[c].n - 1) % HIST]; continue; }
+        if ((hist[c].ult >= 0 ? mais && relogio - quase[c].t < lista[quase[c].d - 1].janela : mais == 2 && relogio - hist[c].t[(hist[c].n - 1) % HIST] < 9)) { if (melhor >= 0) quase[c].t = hist[c].t[(hist[c].n - 1) % HIST]; continue; }
         espera[c].d = quase[c].d; espera[c].esp = quase[c].esp; espera[c].ate = relogio + 20; hist[c].n = 0; quase[c].d = 0;
     }
 }
 
-/* ---- ensaio ---- "analogico ..." move um analógico direito virtual; "drible N [espelhado]" manda o dono da bola fazer; "cena distancia lado" põe quem está no controle 1 sozinho no meio do campo, com um marcador à frente */
+/* ---- ensaio ---- "analogico ..." move um analógico direito virtual; "drible N [espelhado]" manda o dono da bola fazer; "gesto N [espelhado]" faz o gesto dele no controle 1; "cena distancia lado" põe quem está no controle 1 (ou, sem ninguém, o dono da bola) sozinho no meio do campo, com um marcador à frente */
 static int comando(const char *a, char *r, int cap) {
     int v[3] = { 0, 0, 0 };
     if (!strcmp(a, "dribles")) {
@@ -331,17 +340,39 @@ static int comando(const char *a, char *r, int cap) {
         pedido_d = v[0] + 1; pedido_esp = v[1];
         return snprintf(r, cap, "{\"drible\":\"%s\"}", lista[v[0]].id);
     }
+    if (!strncmp(a, "gesto ", 6)) {
+        const Drible *d; int dono = r8(DONO), fr;
+        fds_lista(a + 6, v, 2);
+        if (v[0] < 0 || v[0] >= nd) return snprintf(r, cap, "{\"erro\":\"nao existe\"}");
+        if (!dono || r8(fds_jog(dono) + 0x334) || r8(fds_jog(dono) + J_CTRL)) return snprintf(r, cap, "{\"erro\":\"o controle 1 esta sem a bola\"}");
+        d = &lista[v[0]]; fr = r8(fds_jog(dono) + J_FRENTE);
+        for (int i = 0; i < d->np; i++) {                   /* a direção da mão que vira o passo pedido nesta câmera */
+            int s = d->passo[i], alvo, perto = 999;
+            fita[i].x = fita[i].y = 128; fita[i].n = 4;
+            if (s == 8) continue;
+            alvo = fr + (v[1] ? -s : s) * 32 * sentido();
+            for (int k = 0; k < 16; k++) {
+                int x = (int)(127 * sin(k * .3926991)), y = (int)(-127 * cos(k * .3926991)), e = abs(dif(direcao(x, y), alvo & 255));
+                if (e < perto) { perto = e; fita[i].x = 128 + x; fita[i].y = 128 + y; }
+            }
+        }
+        fita[d->np].x = fita[d->np].y = 128; fita[d->np].n = 40;
+        fita_n = d->np + 1; fita_i = 0; fita_seg = d->segura;
+        return snprintf(r, cap, "{\"gesto\":\"%s\"}", d->id);
+    }
     if (!strncmp(a, "analogico ", 10)) {        /* "x y quadros" repetido, 0 a 255, meio em 128 */
         int l[48], n = fds_lista(a + 10, l, 48) / 3;
         for (int i = 0; i < n; i++) { fita[i].x = l[3 * i]; fita[i].y = l[3 * i + 1]; fita[i].n = l[3 * i + 2]; }
-        fita_n = n; fita_i = 0;
+        fita_n = n; fita_i = fita_seg = 0;
         return snprintf(r, cap, "{\"passos\":%d}", n);
     }
     if (!strncmp(a, "cena ", 5)) {
         int eu = 0, m; uint32_t p, q, b = bola();
         fds_lista(a + 5, v, 3);
-        if (fds_partida() && r8(SUBFASE) == 1) for (int i = 2; i < 23; i++) if (i != 12 && r8(fds_jog(i) + J_CTRL) == 0 && !r8(fds_jog(i) + 0x334)) eu = i;
-        if (!eu) return snprintf(r, cap, "{\"erro\":\"so com a bola rolando e alguem no controle 1\"}");
+        if (!fds_bola_rola()) return snprintf(r, cap, "{\"erro\":\"a bola nao esta rolando\",\"partida\":%d}", fds_partida() != 0);
+        for (int i = 2; i < 23; i++) if (i != 12 && r8(fds_jog(i) + J_CTRL) == 0 && !r8(fds_jog(i) + 0x334)) eu = i;
+        if (!eu && r8(DONO) != 1 && r8(DONO) != 12) eu = r8(DONO);
+        if (!eu || eu > 22) return snprintf(r, cap, "{\"erro\":\"a bola nao esta rolando\"}");
         p = fds_jog(eu); m = eu < 12 ? 16 : 5;
         for (int i = 2; i < 23; i++) if (i != 12) {         /* os outros vão para longe e voltam jogando */
             q = fds_jog(i); w16(q + J_X, i == eu ? 0 : -8000 - 150 * i); w16(q + J_Z, i == eu ? 0 : (i % 11 - 5) * 900); w32(q + J_VEL, 0);

@@ -237,20 +237,28 @@ static int pilota(const PSXModPadFrame *e, PSXModPadOutput *s) {
     (void)e;
     if (!piloto) return 0;
     if (f < 4) s->buttons &= ~(1u << 13);
-    else if (f >= 25 && f < 29) s->buttons &= ~(1u << 3);
+    else if (piloto == 1 && f >= 25 && f < 29) s->buttons &= ~(1u << 3);
     return 1;
 }
 static void anda_piloto(void) {
     static const PSXModPadTransform t = { sizeof t, 0xF, PSX_MOD_PAD_DUALSHOCK, pilota };
     static int ligado;
+    if (piloto == 2 && (!fds_partida() || r8(SUBFASE) == 1)) piloto = 0;      /* 2 = só dar a saída ou a cobrança, sem Start */
     if (piloto != ligado) { psx_mod_set_pad_transform(0, piloto ? &t : NULL); ligado = piloto; }
-    if (!piloto) return;
+    if (piloto != 1) return;
     if (fds_partida() && r8(FASE) == 6 && r32(RELOGIO) > 0) { piloto = 0; fds_evento("piloto", "\"chegou\":1"); return; }
     if (r8(MODO) != 0) return;
     if (r8(FASE) == 4 || (r8(FASE) == 5 && !fds_partida())) {
         if (time_a >= 0) w8(TIMES, (uint8_t)time_a);
         if (time_b >= 0) w8(TIMES + 1, (uint8_t)time_b);
     }
+}
+
+int fds_bola_rola(void) {               /* 1 = rolando; senão aperta por quem está testando até rolar */
+    if (!fds_partida()) return 0;
+    if (r8(SUBFASE) == 1) return 1;
+    if (!piloto) piloto = 2;
+    return 0;
 }
 
 static void observa(void) {             /* transforma mudanças de estado em eventos */
