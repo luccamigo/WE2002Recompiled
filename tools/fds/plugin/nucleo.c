@@ -16,7 +16,7 @@
 FdsSec *fds_sec; int fds_nsec;
 int fds_ligado;
 
-static const FdsModulo *const modulos[] = { &fds_gameplay, &fds_remendos, &fds_imagens };
+static const FdsModulo *const modulos[] = { &fds_gameplay, &fds_remendos, &fds_imagens, &fds_blocos };
 #define NMOD ((int)(sizeof modulos / sizeof *modulos))
 
 static char *texto;                     /* projeto.fds inteiro; as seções apontam para dentro dele */
