@@ -83,7 +83,12 @@ static void toca_musica(int f) {
 
 static int16_t *fita; static uint32_t fita_n, fita_max;                 /* "grava": o que saiu, para conferir ou comparar */
 
-static void soma(int16_t *est, uint32_t frames) {                       /* saída do console: 44100 Hz, estéreo */
+#define BLOCO 1024
+static void mistura(int16_t *est, uint32_t frames) {                    /* até BLOCO quadros */
+    static float m[BLOCO * 2], teto; int algum = 0;
+    for (int c = 0; c < NCAN; c++) if (can[c].s) algum = 1;
+    if (!algum && teto <= 32000) return;                                /* sem som do projeto, o jogo sai intacto */
+    for (uint32_t i = 0; i < frames * 2; i++) m[i] = est[i];
     for (int c = 0; c < NCAN; c++) {
         Canal *k = &can[c]; const Som *s = k->s; float g, b;
         if (!s) continue;
@@ -95,14 +100,21 @@ static void soma(int16_t *est, uint32_t frames) {                       /* saíd
             if (k->marca && k->g <= 0) { k->s = NULL; break; }
             if (k->pos >= s->n) { if (k->laco) k->pos = 0; else { k->s = NULL; break; } }
             g = k->g * b;
-            for (int e = 0; e < 2; e++) {
-                float v = est[i * 2 + e] + s->pcm[k->pos * s->canais + (s->canais == 2 ? e : 0)] * g, a = fabsf(v);
-                if (a > pico) pico = a;
-                est[i * 2 + e] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
-            }
+            for (int e = 0; e < 2; e++) m[i * 2 + e] += s->pcm[k->pos * s->canais + (s->canais == 2 ? e : 0)] * g;
             k->pos++;
         }
     }
+    for (uint32_t i = 0; i < frames; i++) {                             /* soma alta demais abaixa por um instante, em vez de estourar */
+        float a = fabsf(m[i * 2]), b = fabsf(m[i * 2 + 1]), g;
+        if (b > a) a = b;
+        if (a > pico) pico = a;
+        teto *= 0.9999f; if (a > teto) teto = a;
+        g = teto > 32000 ? 32000 / teto : 1;
+        for (int e = 0; e < 2; e++) est[i * 2 + e] = (int16_t)(m[i * 2 + e] * g);
+    }
+}
+static void soma(int16_t *est, uint32_t frames) {                       /* saída do console: 44100 Hz, estéreo */
+    for (uint32_t i = 0; i < frames; i += BLOCO) mistura(est + i * 2, frames - i < BLOCO ? frames - i : BLOCO);
     if (fita && fita_n < fita_max) {
         uint32_t n = fita_max - fita_n < frames ? fita_max - fita_n : frames;
         memcpy(fita + fita_n * 2, est, n * 4); fita_n += n;
@@ -190,22 +202,26 @@ static int atributo(CPUState *cpu) {                                    /* vozes
 /* ---- acontecimentos ---- os mesmos do diário: gol, chute, falta, drible... */
 static int campo(const char *f, const char *c) { char b[32]; const char *p; snprintf(b, sizeof b, "\"%s\":", c); p = f ? strstr(f, b) : NULL; return p ? atoi(p + strlen(b)) : -1; }
 static int campo_e(const char *f, const char *v) { char b[80]; snprintf(b, sizeof b, ":\"%s\"", v); return f && strstr(f, b) != NULL; }
+static void dispara(Quando *q) {
+    if (q->livre > fds_quadro() || (q->chance < 100 && fds_sorte(100) >= q->chance)) return;
+    q->livre = fds_quadro() + (uint32_t)q->espera * 60 / 1000;
+    toca(sorteia(q->som, q->n, &q->ultimo), q->grupo, q->vol, 0, q->atraso);
+}
 void fds_audio_ouve(const char *tipo, const char *campos) {
     int lado = -1, time = -1, jog, cam_ = -1;
-    if (!nqua) return;
+    if (!nqua || (!strcmp(tipo, "tela") && campo(campos, "aberta") == 0)) return;
+    if (!strcmp(tipo, "falta") && campo(campos, "cartao") > 0) fds_audio_ouve("cartao", campos);
     jog = campo(campos, "jogador"); lado = campo(campos, "lado");
     if (jog > 0 && jog < 23 && fds_partida()) { uint32_t p = fds_jog(jog); lado = r8(p + J_LADO); cam_ = r8(p + J_VAGA); }
     if (lado >= 0 && lado < 2) time = r8(TIMES + lado);
     for (int i = 0; i < nqua; i++) {
         Quando *q = &qua[i];
-        if (strcmp(q->ev, tipo) || q->livre > fds_quadro()) continue;
+        if (strcmp(q->ev, tipo)) continue;
         if (*q->nome && !campo_e(campos, q->nome)) continue;
         if (q->lado >= 0 && q->lado != lado) continue;
         if (q->time >= 0 && q->time != time) continue;
         if (q->jogador >= 0 && q->jogador != cam_) continue;
-        if (q->chance < 100 && fds_sorte(100) >= q->chance) continue;
-        q->livre = fds_quadro() + (uint32_t)q->espera * 60 / 1000;
-        toca(sorteia(q->som, q->n, &q->ultimo), q->grupo, q->vol, 0, q->atraso);
+        dispara(q);
     }
 }
 static void animacoes(void) {                                           /* som num quadro certo de uma animação */
@@ -220,8 +236,7 @@ static void animacoes(void) {                                           /* som n
             Quando *q = &qua[i];
             if (q->anim != a || f < q->quadro || (a == a0 && f0 >= q->quadro && f >= f0) || (a != a0 && f > q->quadro + 4)) continue;
             if (q->lado >= 0 && q->lado != r8(p + J_LADO)) continue;
-            if (q->chance < 100 && fds_sorte(100) >= q->chance) continue;
-            toca(sorteia(q->som, q->n, &q->ultimo), q->grupo, q->vol, 0, q->atraso);
+            dispara(q);
         }
     }
 }

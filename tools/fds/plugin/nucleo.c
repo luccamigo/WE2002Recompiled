@@ -293,9 +293,10 @@ static void observa(void) {             /* transforma mudanças de estado em eve
     if (r8(TEMPO) != tempo) { tempo = r8(TEMPO); fds_evento("tempo", NULL); }
     if (r8(SUBFASE) != sub) {
         static const char *const nome[16] = { [3] = "lateral", [4] = "escanteio", [9] = "tiro_de_meta", [12] = "impedimento" };
-        int de = sub; sub = r8(SUBFASE); fds_evento("lance", "\"subfase\":%d", sub);
+        int de = sub; sub = r8(SUBFASE);   /* -1: a partida acabou de carregar e o lance ainda é o da anterior */
+        fds_evento("lance", "\"subfase\":%d", sub);
         if (sub == 1 && de == 0) fds_evento("saida", NULL);
-        else if (sub < 16 && nome[sub]) fds_evento(nome[sub], "\"jogador\":%d", r8(0x8007B844u));
+        else if (de >= 0 && sub < 16 && nome[sub]) fds_evento(nome[sub], "\"jogador\":%d", r8(0x8007B844u));
     }
 }
 
