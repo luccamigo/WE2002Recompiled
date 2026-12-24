@@ -16,7 +16,9 @@
 FdsSec *fds_sec; int fds_nsec;
 int fds_ligado;
 
-static const FdsModulo *const modulos[] = { &fds_gameplay, &fds_remendos, &fds_imagens, &fds_blocos, &fds_dribles, &fds_cameras, &fds_menus, &fds_audio };
+static const FdsModulo *const modulos[] = { &fds_gameplay, &fds_remendos, &fds_imagens, &fds_blocos, &fds_dribles, &fds_cameras, &fds_menus, &fds_audio, &fds_carreira, &fds_estadios, &fds_movimento, &fds_clubes };
+/* O Studio procura esta linha no executável para saber o que esta cópia do jogo entende. Os nomes são os dos módulos dele. */
+static const char entende[] = "br.fds.modulos=database,textures,gameplay,menus,audio,career,dribbles,animations,stadiums,cameras;";
 #define NMOD ((int)(sizeof modulos / sizeof *modulos))
 
 static char *texto;                     /* projeto.fds inteiro; as seções apontam para dentro dele */
@@ -48,6 +50,25 @@ FILE *fds_abre(const char *nome, const char *modo) {
     m[i] = 0;
     return _wfopen(c, m);
 }
+static int guardado(const char *nome, wchar_t *out) {     /* só nomes simples; cria a pasta */
+    wchar_t p[1100], w[200]; size_t n;
+    if (!pasta[0]) acha_pasta();
+    if (strpbrk(nome, "/\\:") || strstr(nome, "..") || !MultiByteToWideChar(CP_UTF8, 0, nome, -1, w, 200)) return 0;
+    wcscpy(p, pasta); n = wcslen(p); while (n && (p[n - 1] == L'\\' || p[n - 1] == L'/')) p[--n] = 0;
+    wcscat(p, L"-carreiras"); CreateDirectoryW(p, NULL);
+    return swprintf(out, 1536, L"%ls\\%ls", p, w) > 0;
+}
+int fds_guardado_grava(const char *nome, const void *d, uint32_t n) {
+    wchar_t c[1536], t[1540]; FILE *f; int ok;
+    if (!guardado(nome, c)) return 0;
+    swprintf(t, 1540, L"%ls.tmp", c); if (!(f = _wfopen(t, L"wb"))) return 0;
+    ok = fwrite(d, 1, n, f) == n; ok &= !fflush(f); ok &= !fclose(f);
+    if (ok) ok = MoveFileExW(t, c, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    if (!ok) DeleteFileW(t);
+    return ok;
+}
+static FILE *guardado_abre(const char *nome) { wchar_t c[1536]; return guardado(nome, c) ? _wfopen(c, L"rb") : NULL; }
+void fds_guardado_apaga(const char *nome) { wchar_t c[1536]; if (guardado(nome, c)) DeleteFileW(c); }
 static int64_t carimbo(void) {          /* muda quando o arquivo muda; 0 = não existe */
     wchar_t c[1536]; WIN32_FILE_ATTRIBUTE_DATA d;
     if (!caminho("projeto.fds", c) || !GetFileAttributesExW(c, GetFileExInfoStandard, &d)) return 0;
@@ -56,11 +77,15 @@ static int64_t carimbo(void) {          /* muda quando o arquivo muda; 0 = não 
 #else
 static void caminho(const char *nome, char *out, size_t cap) { const char *p = getenv("FDS_PACOTE"); snprintf(out, cap, "%s/%s", p ? p : "fds", nome); }
 FILE *fds_abre(const char *nome, const char *modo) { char c[1536]; if (strstr(nome, "..")) return NULL; caminho(nome, c, sizeof c); return fopen(c, modo); }
+static void guardado(const char *nome, char *c, size_t cap) { const char *p = getenv("FDS_PACOTE"); snprintf(c, cap, "%s-carreiras", p ? p : "fds"); mkdir(c, 0755); snprintf(c, cap, "%s-carreiras/%s", p ? p : "fds", nome); }
+int fds_guardado_grava(const char *nome, const void *d, uint32_t n) { char c[1536], t[1540]; FILE *f; int ok; guardado(nome, c, sizeof c); snprintf(t, sizeof t, "%s.tmp", c); if (!(f = fopen(t, "wb"))) return 0; ok = fwrite(d, 1, n, f) == n; ok &= !fclose(f); if (ok) ok = !rename(t, c); if (!ok) remove(t); return ok; }
+static FILE *guardado_abre(const char *nome) { char c[1536]; guardado(nome, c, sizeof c); return fopen(c, "rb"); }
+void fds_guardado_apaga(const char *nome) { char c[1536]; guardado(nome, c, sizeof c); remove(c); }
 static int64_t carimbo(void) { char c[1536]; struct stat s; caminho("projeto.fds", c, sizeof c); return stat(c, &s) ? 0 : (int64_t)s.st_mtime ^ ((int64_t)s.st_size << 40); }
 #endif
 
-uint8_t *fds_le(const char *nome, uint32_t *tam) {
-    FILE *f = fds_abre(nome, "rb"); long n; uint8_t *b;
+static uint8_t *le_tudo(FILE *f, uint32_t *tam) {
+    long n; uint8_t *b;
     if (tam) *tam = 0;
     if (!f) return NULL;
     fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET);
@@ -70,6 +95,8 @@ uint8_t *fds_le(const char *nome, uint32_t *tam) {
     fclose(f);
     return b;
 }
+uint8_t *fds_le(const char *nome, uint32_t *tam) { return le_tudo(fds_abre(nome, "rb"), tam); }
+uint8_t *fds_guardado_le(const char *nome, uint32_t *tam) { return le_tudo(guardado_abre(nome), tam); }
 
 /* ---- pacote ---- */
 static char *apara(char *s) {
@@ -141,7 +168,7 @@ static void escreve_evento(const char *tipo, const char *extra) {
     fputs("}\n", eventos); fflush(eventos);
 }
 void fds_evento(const char *tipo, const char *fmt, ...) {
-    char b[600] = ""; va_list a;
+    char b[1400] = ""; va_list a;
     if (!fds_ligado) return;
     if (fmt) { va_start(a, fmt); vsnprintf(b, sizeof b, fmt, a); va_end(a); }
     fds_audio_ouve(tipo, b);
@@ -188,8 +215,8 @@ static char ped_arg[1024], ped_resp[1024];
 
 static int atende_nucleo(const char *a, char *r, int cap) {
     if (!strcmp(a, "estado"))
-        return snprintf(r, cap, "{\"pacote\":%d,\"secoes\":%d,\"quadro\":%u,\"partida\":%d,\"modo\":%d,\"times\":[%d,%d],\"fase\":%d,\"subfase\":%d,\"tempo\":%d,\"relogio\":%d,\"placar\":[%d,%d],\"cpu_x_cpu\":%d}",
-            fds_ligado, fds_nsec, (unsigned)quadro, fds_partida(), r8(MODO), r8(TIMES), r8(TIMES + 1), r8(FASE), r8(SUBFASE), r8(TEMPO), r32(RELOGIO), r8(GOLS), r8(GOLS + 1), cpu_x_cpu);
+        return snprintf(r, cap, "{\"pacote\":%d,\"secoes\":%d,\"quadro\":%u,\"partida\":%d,\"modo\":%d,\"times\":[%d,%d],\"fase\":%d,\"subfase\":%d,\"tempo\":%d,\"relogio\":%d,\"placar\":[%d,%d],\"cpu_x_cpu\":%d,\"entende\":\"%s\"}",
+            fds_ligado, fds_nsec, (unsigned)quadro, fds_partida(), r8(MODO), r8(TIMES), r8(TIMES + 1), r8(FASE), r8(SUBFASE), r8(TEMPO), r32(RELOGIO), r8(GOLS), r8(GOLS + 1), cpu_x_cpu, entende);
     if (!strcmp(a, "recarrega")) { carrega(); return snprintf(r, cap, "{\"pacote\":%d,\"secoes\":%d}", fds_ligado, fds_nsec); }
     if (!strncmp(a, "cpu ", 4)) { cpu_x_cpu = atoi(a + 4); return snprintf(r, cap, "{\"cpu_x_cpu\":%d}", cpu_x_cpu); }
     return 0;
@@ -227,6 +254,7 @@ static void solta_controles(void) {
     static const uint8_t vagas[] = { 0xD9, 0xDA, 0xDB, 0xDC, 0xE9, 0xEA, 0xEB, 0xEC, 0xED, 0xEE, 0xEF, 0xF0, 0xF1, 0xF2 };
     if (r8(MODO) == 4 || r8(MODO) == 6) return;
     for (int i = 0; i < (int)sizeof vagas; i++) w8(0x80075800u + vagas[i], 0xFF);
+    w8(0x8007555Fu, 0);                 /* sem dono, a lista dos pênaltis se arruma sozinha */
     /* bola parada: quem cobra espera o botão enquanto a ficha disser que é de um controle */
     if (r8(SUBFASE) != 1) for (int i = 1; i < 23; i++) { uint32_t p = fds_jog(i); if (!r8(p + 0x334)) w8(p + 0x334, 1); w8(p + J_CTRL, 4); }
 }
@@ -268,12 +296,34 @@ int fds_bola_rola(void) {               /* 1 = rolando; senão aperta por quem e
 int fds_pilotando(void) { return piloto == 1; }
 void fds_joga(int a, int b, int cpu) { time_a = a; time_b = b; cpu_x_cpu = cpu; piloto = 1; piloto_ate = quadro + 60 * 90; }
 
+static uint8_t contra[2][32];           /* gol contra, por lado e ordem: o jogo só guarda o do último */
+/* Súmula: gols [lado, lugar, passe, minuto, contra], cartões [lado, lugar, 1 amarelo | 2 vermelho] e quem entrou em campo.
+ * Lugar é a posição no elenco, de 0 a 22. */
+static void sumula(void) {
+    char b[1300]; int k = snprintf(b, sizeof b, "\"times\":[%d,%d],\"gols\":[", r8(TIMES), r8(TIMES + 1)), cap = (int)sizeof b, um = 0;
+    for (uint32_t s = 0; s < 2; s++) for (uint32_t n = 0; n < r8(GOLS + s) && n < 24 && k < 800; n++) {
+        uint32_t e = 0x800755C4u + s * 0x80 + n * 4; int passe = r8(e + 1);
+        k += snprintf(b + k, cap - k, "%s[%u,%d,%d,%d,%d]", um++ ? "," : "", (unsigned)s, r8(e), passe < 23 ? passe : -1, r8(e + 2), contra[s][n]);
+    }
+    k += snprintf(b + k, cap - k, "],\"cartoes\":["); um = 0;
+    for (uint32_t s = 0; s < 2; s++) for (uint32_t v = 0; v < 23 && k < 1100; v++) {
+        int c = r8(0x80075568u + s * 0x17 + v) & 15; if (c) k += snprintf(b + k, cap - k, "%s[%u,%u,%d]", um++ ? "," : "", (unsigned)s, (unsigned)v, c > 1 ? 2 : 1);
+    }
+    k += snprintf(b + k, cap - k, "],\"jogaram\":[");
+    for (uint32_t s = 0; s < 2; s++) {
+        k += snprintf(b + k, cap - k, "%s0,1,2,3,4,5,6,7,8,9,10", s ? ",[" : "[");
+        for (uint32_t i = 0; i < 11; i++) { int v = r8(0x800756C4u + s * 23 + i); if (v > 10 && v < 23) k += snprintf(b + k, cap - k, ",%d", v); }
+        k += snprintf(b + k, cap - k, "]");
+    }
+    snprintf(b + k, cap - k, "]"); fds_evento("sumula", "%s", b);
+}
+
 static int apito;                       /* um tempo terminou: falta saber se a partida também */
 void fds_no_jogo(CPUState *cpu) {
     if (apito) {                        /* prorrogação, gol de ouro e pênaltis: quem sabe é o jogo */
         int t = r8(TEMPO), fim; apito = 0;
         fim = t && (t >= 3 || (psx_mod_call_guest(cpu, t == 1 ? 0x80108C24u : 0x80108DACu, cpu->gpr[31], 0, 0, 0, 0) & 255));
-        fds_evento(fim ? "apito_final" : "intervalo", NULL); fds_menus_apito(fim);
+        fds_evento(fim ? "apito_final" : "intervalo", NULL); if (fim) sumula(); fds_menus_apito(fim); fds_carreira_apito(fim);
     }
     fds_menus_sons(cpu); fds_audio_no_jogo(cpu);
 }
@@ -282,14 +332,14 @@ static void observa(void) {             /* transforma mudanças de estado em eve
     static int antes, sub, gols[2], tempo, acabou;
     int p = fds_partida() && (antes || r32(RELOGIO) > 0) && r8(FASE);     /* o relógio também fica em 0 no intervalo */
     if (p != antes) {
-        if (p) { gols[0] = r8(GOLS); gols[1] = r8(GOLS + 1); tempo = r8(TEMPO); sub = -1;
+        if (p) { gols[0] = r8(GOLS); gols[1] = r8(GOLS + 1); tempo = r8(TEMPO); sub = -1; memset(contra, 0, sizeof contra);
                  fds_evento("partida", "\"modo\":%d,\"times\":[%d,%d]", r8(MODO), r8(TIMES), r8(TIMES + 1)); }
         else fds_evento("fim", "\"final\":[%d,%d]", gols[0], gols[1]);
         antes = p;
     }
     { int a = fds_partida() && r8(FASE) == 6 && r8(SUBFASE) == 10 && (r32(RELOGIO) <= 0 || (r8(TEMPO) > 1 && r8(0x8007BA91u) & 2 && r8(GOLS) != r8(GOLS + 1))); if (a && !acabou) apito = 1; acabou = a; }
     if (!p) return;
-    for (int i = 0; i < 2; i++) { int g = r8(GOLS + i); if (g != gols[i]) { gols[i] = g; if (g) fds_evento("gol", "\"lado\":%d,\"contra\":%d", i, r8(0x8007B839u) == 1); } }
+    for (int i = 0; i < 2; i++) { int g = r8(GOLS + i); if (g != gols[i]) { gols[i] = g; if (g && g <= 32) contra[i][g - 1] = r8(0x8007B839u) == 1; if (g) fds_evento("gol", "\"lado\":%d,\"contra\":%d", i, r8(0x8007B839u) == 1); } }
     if (r8(TEMPO) != tempo) { tempo = r8(TEMPO); fds_evento("tempo", NULL); }
     if (r8(SUBFASE) != sub) {
         static const char *const nome[16] = { [3] = "lateral", [4] = "escanteio", [9] = "tiro_de_meta", [12] = "impedimento" };

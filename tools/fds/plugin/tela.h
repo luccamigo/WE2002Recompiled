@@ -25,4 +25,7 @@ void tela_muda(float dx, float dy, float escala, float alfa);  /* vale para tudo
 int  tela_imagem(const char *arquivo);  /* PNG ou JPG do pacote; -1 se não abre */
 int  tela_imagem_tam(int img, int *w, int *h);
 int  tela_fonte(int n, const char *arquivo);
+/* escreve em b (um byte de cobertura por ponto, w x h) em vez de na tela: px = altura da letra, y = linha de base,
+ * inclina = pontos para a direita por linha acima da base. Aperta o texto que passa de `max`. Devolve a largura. */
+int  tela_alfa(int fonte, float px, const char *utf8, float inclina, int max, uint8_t *b, int w, int h, int y);
 #endif

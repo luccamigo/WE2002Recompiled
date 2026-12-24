@@ -46,7 +46,7 @@ uint32_t fds_anim(int id) {
 }
 int fds_anim_quadros(int id) {
     uint32_t l = fds_anim(id); int n = 0;
-    while (l && n < 255 && (psx_mod_read_word(l + 4u * (uint32_t)n) & 0x7F000000u)) n++;
+    while (l && n < 255 && psx_mod_read_word(l + 4u * (uint32_t)n) > 0xFFFFu) n++;      /* a lista termina em 11, não em zero */
     return n;
 }
 

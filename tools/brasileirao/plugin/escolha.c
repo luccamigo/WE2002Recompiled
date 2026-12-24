@@ -87,9 +87,22 @@ static void le_nome(int t, char *s, int max) {
     s[i] = 0;
 }
 
+extern const char *fds_nome_clube(int vaga);    /* nome no projeto do Studio, em UTF-8, ou NULL */
+
 static void arruma_nome(int t, const char *ram) {
     char *o = rotulo[t], w[24];
     int n = 0;
+    const char *proj = fds_nome_clube(t);
+    if (proj) {                                     /* passa para latin-1, que é o que a letra desta tela tem */
+        while (*proj && n < 23) {
+            const int c = *proj++ & 255;
+            if (c < 0x80) o[n++] = (char)c;
+            else if (c == 0xC2 || c == 0xC3) { if (*proj) o[n++] = (char)((c & 3) << 6 | (*proj++ & 63)); }
+            else if (c >= 0xC0) o[n++] = '?';
+        }
+        o[n] = 0;
+        return;
+    }
     *o = 0;
     while (*ram) {
         int k = 0;

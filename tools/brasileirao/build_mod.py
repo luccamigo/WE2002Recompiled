@@ -271,6 +271,7 @@ def registro(orig, j, num):
     put(20, 6, max(0, min(63, alt - 148)))
     put(26, 5, num - 1)
     put(94, 1, 1 if j['pe'] == 'esquerdo' else 0)
+    if (j['idade'] or '').isdigit(): put(37, 5, max(0, min(31, int(j['idade']) - 15)))
     for campo in visual(j['nome']):
         put(*campo)
     for k, val in j['_campos'].items():

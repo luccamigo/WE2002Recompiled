@@ -67,6 +67,12 @@ psxrecomp_add_game_runtime(psx-runtime
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/tela.c"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/menus.c"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/audio.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/carreira_mundo.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/carreira_regras.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/carreira.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/estadios.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/movimento.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/clubes.c"
 )
 
 # MSVC: enable C11 atomics for the runtime sources that include <stdatomic.h>

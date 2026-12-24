@@ -99,11 +99,11 @@ static void anota(uint32_t id, uint32_t extra) {
     memmove(leitura + 1, leitura, sizeof leitura - sizeof *leitura);
     leitura[0].setor = setor + extra; leitura[0].dest = (uint32_t)psx_mod_read_word(t + 4); leitura[0].tam = (uint32_t)psx_mod_read_word(t + 8) * 2048u;
 }
-static int le_ja(CPUState *cpu) { anota(cpu->gpr[4], cpu->gpr[5]); return 0; }
-static int le_aos_poucos(CPUState *cpu) { if (r8(0x800649BEu) == 1) anota(cpu->gpr[4], cpu->gpr[5]); return 0; }
+static int le_ja(CPUState *cpu) { fds_estadio_carrega(cpu, 1); anota(cpu->gpr[4], cpu->gpr[5]); return 0; }
+static int le_aos_poucos(CPUState *cpu) { int c = r8(0x800649BEu) == 1; fds_estadio_carrega(cpu, c); if (c) anota(cpu->gpr[4], cpu->gpr[5]); return 0; }
 
 static int sobe_lista(CPUState *cpu) {
-    struct { int x, y, w, h; } r[96]; int n = 0, lista = -1, dx = 0, dy = 0; uint32_t p = cpu->gpr[4], q = p, setor = 0;
+    struct { int x, y, w, h; } r[512]; int n = 0, lista = -1, dx = 0, dy = 0; uint32_t p = cpu->gpr[4], q = p, setor = 0;
     for (int i = 0; i < MAX_LEITURA && lista < 0; i++) {
         uint32_t d = leitura[i].dest;
         if (!d || p < d || p >= d + leitura[i].tam) continue;
@@ -111,14 +111,14 @@ static int sobe_lista(CPUState *cpu) {
         break;
     }
     if (r8(0x8006712Eu)) { dx = r32(0x800623B0u); dy = r32(0x800623B4u); }
-    for (int t; n < 96 && ((t = r8(q)) == 0 || t == 9 || t == 10); q += 16, n++) {
+    for (int t; n < 512 && ((t = r8(q)) == 0 || t == 9 || t == 10); q += 16, n++) {
         r[n].x = r16(q + 2); r[n].y = r16(q + 4); r[n].w = r16(q + 6); r[n].h = r16(q + 8);
         if (r[n].w < 1 || r[n].h < 1 || r[n].x + dx < 0 || r[n].y + dy < 0 || r[n].x + dx + r[n].w > 1024 || r[n].y + dy + r[n].h > 512) break;
     }
     func_override_call_original(cpu);
     for (int i = 0; i < n; i++) {
         Vivo *v;
-        cobre(r[i].x + dx, r[i].y + dy, r[i].w, r[i].h);
+        cobre(r[i].x + dx, r[i].y + dy, r[i].w, r[i].h); fds_estadio_textura(r[i].x + dx, r[i].y + dy, r[i].w, r[i].h);
         v = lista < 0 ? NULL : novo_vivo(setor, lista, r[i].x, r[i].y, r[i].w, r[i].h, dx, dy);
         if (!v) continue;
         busca(r[i].x + dx, r[i].y + dy, v->w, v->h, v->orig); memcpy(v->posto, v->orig, (size_t)v->w * v->h * 2);

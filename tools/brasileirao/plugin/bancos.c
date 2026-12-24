@@ -173,13 +173,14 @@ static void troca(void) {
     host_osd_push(para_original ? "Times: originais" : "Times: Brasileirao", 2500);
 }
 
+int fds_menu_aberto(void);              /* menus.c: uma tela do projeto cobre o menu do jogo */
 static void quadro(void) {
     static uint32_t antes;
-    static int avisou;
+    static int avisou, calmo;           /* o aviso espera 1 s de menu à vista: a tela do projeto abre logo depois dele */
     if (!narq || !psx_mod_game_started()) return;
     const uint32_t b = le(BOTOES, 2);
-    if (le(ITEM_MENU, 4) == COR_VIVA && le(LISTA_MENU, 4) == LISTA_PRINCIPAL) {
-        if (!avisou) { avisou = 1; host_osd_push("Triangulo: trocar entre Brasileirao e times originais", 6000); }
+    if (le(ITEM_MENU, 4) == COR_VIVA && le(LISTA_MENU, 4) == LISTA_PRINCIPAL && !fds_menu_aberto()) {
+        if (!avisou && ++calmo > 60) { avisou = 1; host_osd_push("Triangulo: trocar entre Brasileirao e times originais", 6000); }
         if (b & ~antes & TRIANGULO) troca();
     }
     antes = b;

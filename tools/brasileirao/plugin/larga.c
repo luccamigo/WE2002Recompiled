@@ -122,11 +122,11 @@ static int canto(int x, int y, int x2, int y2) {
 
 static int com_placar, com_barra;       /* o placar e as barras de nome apareceram nas últimas listas */
 
-/* O "1ºT" traduzido é feito de quadradinhos lisos, na memória extra: anda junto com o relógio. */
+/* O "1ºT" e o "Acréscimos" traduzidos são feitos de quadradinhos lisos, na memória extra: anda junto com o relógio. */
 static void periodo(uint32_t a) {
     uint32_t p = le(a + 4), t = le(a + 8);
     int x = px(p), y = py(p);
-    if (com_placar && x >= 110 && x + (int)(t & 0x3FF) <= 152 && y >= -104 && y + (int)(t >> 16 & 0x1FF) <= -88) psx_mod_anchor_hud_primitive(a - 4, 1);
+    if (com_placar && x >= 110 && x + (int)(t & 0x3FF) <= 250 && y >= -104 && y + (int)(t >> 16 & 0x1FF) <= -88) psx_mod_anchor_hud_primitive(a - 4, 1);
 }
 
 static void placar(uint32_t a, uint32_t cor) {
@@ -135,7 +135,7 @@ static void placar(uint32_t a, uint32_t cor) {
     if ((cor >> 24 & 0xFC) != 0x64) return;
     if (c == 0x7C40 && t == 0x000A0060u) com_placar = 4;
     if ((c & 0xFFFF) == 0x7C4B && t == 0x00080088u) com_barra = 4;     /* a lista de cobradores usa as mesmas letras, sem a barra */
-    if (c != 0x7C00 && (c & 0xFFF0) != 0x7C40 && (c & 0xFFF0) != 0x7E40) return;
+    if (c != 0x7C00 && (c & 0xFFF0) != 0x7C40 && (c & 0xFFF0) != 0x7E40 && !((c & 0xFE00) == 0x7E00 && t == 0x00080018u)) return;   /* 24 x 8: escudo, com a paleta da vaga */
     k = canto(x, y, x + (int)(t & 0x3FF), y + (int)(t >> 16 & 0x1FF));
     if (k && (y < 0 || com_barra)) psx_mod_anchor_hud_primitive(a - 4, k);
 }

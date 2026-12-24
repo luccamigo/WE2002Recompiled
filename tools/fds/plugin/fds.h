@@ -63,6 +63,24 @@
 #define w32(a, v) psx_mod_write_word(a, (uint32_t)(v))
 static inline uint32_t fds_jog(int id) { return JOG + (uint32_t)id * JOG_TAM; }
 
+/* bits do controle na memória do jogo */
+#define B_L2 1
+#define B_R2 2
+#define B_L1 4
+#define B_R1 8
+#define B_TRI 0x10
+#define B_O 0x20
+#define B_X 0x40
+#define B_QUAD 0x80
+#define B_SELECT 0x100
+#define B_L3 0x200
+#define B_R3 0x400
+#define B_START 0x800
+#define B_CIMA 0x1000
+#define B_DIR 0x2000
+#define B_BAIXO 0x4000
+#define B_ESQ 0x8000
+
 /* ---- pacote ---- */
 typedef struct { char *chave, *valor; } FdsPar;
 typedef struct { char *nome; FdsPar *par; int n; } FdsSec;
@@ -74,6 +92,11 @@ int fds_num(const FdsSec *s, const char *chave, int padrao);
 int fds_lista(const char *txt, int *out, int max);             /* "1, 2, 3" */
 FILE *fds_abre(const char *nome, const char *modo);            /* arquivo do pacote, nome em UTF-8 */
 uint8_t *fds_le(const char *nome, uint32_t *tam);              /* arquivo inteiro; free() depois */
+
+/* arquivos do jogador (carreira salva): pasta irmã do pacote, "<pacote>-carreiras" */
+int fds_guardado_grava(const char *nome, const void *d, uint32_t n);     /* inteiro ou nada */
+uint8_t *fds_guardado_le(const char *nome, uint32_t *n);
+void fds_guardado_apaga(const char *nome);
 
 /* ---- serviços ---- */
 void fds_evento(const char *tipo, const char *fmt, ...);       /* fmt = campos JSON extras, ou NULL */
@@ -90,7 +113,7 @@ typedef struct {
     void (*zera)(void);                 /* jogo reiniciado */
     int (*comando)(const char *arg, char *resp, int cap);      /* pedido do Studio; 0 = não é dele */
 } FdsModulo;
-extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens, fds_blocos, fds_dribles, fds_cameras, fds_menus, fds_audio;
+extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens, fds_blocos, fds_dribles, fds_cameras, fds_menus, fds_audio, fds_carreira, fds_estadios, fds_movimento, fds_clubes;
 
 /* ---- animações (blocos.c) ---- 0 a 203 do jogo; 204 em diante, as novas do projeto */
 uint32_t fds_anim(int id);              /* lista de quadros, ou 0 se não existe */
@@ -103,9 +126,27 @@ uint32_t fds_quadro(void);               /* quadros desde que o jogo abriu */
 int fds_camera_giro(void);              /* cameras.c: quanto a vista está girada, em 1/256 de volta */
 int fds_dribla(CPUState *cpu, uint32_t ficha);   /* dribles.c: 1 = o passo deste jogador já foi feito */
 
+int fds_ritmo(uint32_t ficha);          /* movimento.c: quantas vezes o passo deste jogador roda agora */
+void fds_momentos(CPUState *cpu, uint32_t ficha, int animacao, int quadro);  /* depois do passo; o que era antes dele */
+void fds_acao(const char *a);           /* menus.c: "som 5 ; abrir placar" */
 int fds_menus_controle(int c, uint32_t ficha);
 void fds_menus_sons(CPUState *cpu);
 void fds_menus_apito(int fim);          /* acabou um tempo (0) ou a partida (1) */
+void fds_som(int n);                     /* som do jogo, na próxima leitura do controle */
+void fds_aperta(int botao);             /* aperta um botão por alguns quadros (0 a 15, na ordem do controle do PS1) */
+void fds_segue(void);                   /* passa sozinho pelas telas do jogo até a bola rolar ou o menu principal */
+int fds_seguindo(void);
+int fds_carreira_abre(void);
+int fds_carreira_ocupa(void);           /* a tela é da carreira: menus.c não desenha */
+int fds_carreira_controle(int c, uint16_t v, uint16_t novo, int livre);
+int fds_carreira_convida(void);         /* menu principal com carreira no projeto */
+void fds_carreira_convite(void);        /* desenha a etiqueta */
+void fds_carreira_apito(int fim);
+int fds_carreira_competicao(void);      /* competição da partida que a carreira abriu, ou -1 */
+void fds_estadio_carrega(CPUState *cpu, int comeca);         /* imagens.c: o jogo vai ler um arquivo */
+void fds_estadio_textura(int x, int y, int w, int h);        /* imagens.c: o jogo escreveu na memória de vídeo */
+const char *fds_nome_estadio(int original);     /* estadios.c: o do projeto que vai no lugar deste, ou NULL */
+const char *fds_nome_clube(int vaga);   /* clubes.c: nome no projeto, ou NULL */
 void fds_audio_ouve(const char *tipo, const char *campos);
 void fds_audio_no_jogo(CPUState *cpu);
 void fds_no_jogo(CPUState *cpu);        /* uma vez por leitura de controle, com o jogo em ponto de chamar funções dele */

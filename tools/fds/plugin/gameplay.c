@@ -1,10 +1,12 @@
 /* Gameplay: cada ajuste em 100 (ou 0, nos que somam) deixa a rotina original intocada. */
 #include "fds.h"
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
 enum { VEL, VEL_BOLA, VEL_GOL, ACEL, FREIO, CANSACO, CHUTE, PASSE, ALT_CHUTE, ALT_PASSE, ERRO, GRAV, QUIQUE, ATRITO, AR, CURVA,
-       DUR, FALTAS, CARTOES, CPU_VEL, CPU_CHUTE, CPU_ERRO, NP };
+       DUR, FALTAS, CARTOES, CPU_VEL, CPU_CHUTE, CPU_ERRO,
+       DIFIC, MENTE, LINHA, AVANCO, LARG, COMPACTO, MARCA, PRESSAO, GOL_DEMORA, GOL_ALCANCE, GOL_SAIDA, CORPO, TRANCO, NP };
 static const struct { const char *nome; int padrao, min, max; } def[NP] = {
     { "velocidade", 100, 30, 250 },         /* corrida máxima de todos */
     { "velocidade_com_bola", 100, 30, 250 },
@@ -28,13 +30,37 @@ static const struct { const char *nome; int padrao, min, max; } def[NP] = {
     { "cpu_velocidade", 100, 30, 250 },     /* só times sem ninguém no controle */
     { "cpu_forca_chute", 100, 30, 250 },
     { "cpu_erro_direcao", 0, 0, 32 },
+    { "dificuldade", 0, 0, 3 },             /* 0 = a das opções do jogo; 1 a 3 = fácil, normal, difícil */
+    { "mentalidade", 0, 0, 5 },             /* 0 = a escolhida na partida; 1 a 5 = da mais defensiva à mais ofensiva */
+    { "linha_defesa", 0, -15, 25 },         /* metros para a frente */
+    { "avanco_ataque", 0, -25, 15 },
+    { "largura", 100, 40, 140 },
+    { "compactacao", 100, 50, 250 },        /* maior = todos mais perto da linha da bola */
+    { "marcacao", 100, 40, 400 },           /* maior = marcador mais colado */
+    { "pressao", 0, 0, 5 },                 /* quantos a mais vão em cima de quem tem a bola */
+    { "goleiro_demora", 0, -12, 40 },       /* quadros a mais até reagir ao chute */
+    { "goleiro_alcance", 100, 20, 300 },     /* raio em volta das mãos em que ele pega a bola */
+    { "goleiro_saida", 100, 0, 300 },
+    { "colisao_corpo", 100, 0, 250 },
+    { "colisao_tranco", 100, 0, 400 },
 };
-static int v[NP];
+static int v[NP], vt[2][NP];             /* vt: o ajuste que vale para cada time em campo */
+#define VT(p, i) vt[r8((p) + J_TIME) & 1][i]
 
 static void poe(int i, int x) { v[i] = x < def[i].min ? def[i].min : x > def[i].max ? def[i].max : x; }
 static void carrega(void) {
     const FdsSec *s = fds_acha("gameplay", 0);
     for (int i = 0; i < NP; i++) poe(i, fds_num(s, def[i].nome, def[i].padrao));
+}
+/* [tatica] times = vagas que jogam assim; campo ausente segue o ajuste geral */
+static void taticas(void) {
+    const FdsSec *s;
+    for (int t = 0; t < 2; t++) memcpy(vt[t], v, sizeof v);
+    for (int n = 0; (s = fds_acha("tatica", n)) != NULL; n++) {
+        int q[8], k = fds_lista(fds_txt(s, "times", ""), q, 8);
+        for (int t = 0; t < 2; t++) for (int j = 0; j < k; j++) if (q[j] == r8(TIMES + t))
+            for (int i = MENTE; i <= PRESSAO; i++) { int x = fds_num(s, def[i].nome, v[i]); vt[t][i] = x < def[i].min ? def[i].min : x > def[i].max ? def[i].max : x; }
+    }
 }
 
 static int time_cpu(uint32_t p) { return r8(0x800758E9u + (r8(p + J_LADO) & 1)) == 0xFF; }
@@ -48,7 +74,8 @@ static int pct_corrida(uint32_t p) {
     int pct = goleiro(p) ? v[VEL_GOL] : com_bola(p) ? fds_pct(v[VEL], v[VEL_BOLA]) : v[VEL];
     return time_cpu(p) ? fds_pct(pct, v[CPU_VEL]) : pct;
 }
-static int correndo(int acao) { return acao <= 2 || acao == 7; }   /* sem bola, conduzindo, girando, corrida da IA */
+/* sem bola, conduzindo, girando, corrida da IA; o goleiro usa 130 (se coloca) e 157 (sai do gol) */
+static int correndo(int acao) { return acao <= 2 || acao == 7 || acao == 130 || acao == 157; }
 
 static int corre(CPUState *cpu) {       /* (jogador, velocidade desejada, divisor da aceleração) */
     int divi = (int)cpu->gpr[6], nd;
@@ -66,11 +93,26 @@ static int freia(CPUState *cpu) {
     return 1;
 }
 
-static int age(CPUState *cpu) {         /* um passo de um jogador: aqui dentro ele anda e gasta fôlego */
+/* ensaio: "chute_ensaio x z forca altura alvo_z" põe um atacante sozinho contra o goleiro e chuta mirando um ponto do gol */
+static int ec[5], ec_quem;
+static void chuta_ensaio(CPUState *cpu, uint32_t p) {
+    uint32_t b = JOG, q; int d;
+    for (int i = 2; i < 23; i++) if (i != 12) {
+        q = fds_jog(i); w16(q + J_X, (uint16_t)(-8000 - 150 * i)); w16(q + J_Z, (uint16_t)((i % 11 - 5) * 900)); w32(q + J_VEL, 0); w8(q + J_ACAO, 0); w8(q + J_PASSO, 0);
+    }
+    for (int i = 1; i < 23; i += 11) if (r8(fds_jog(i) + J_LADO)) { q = fds_jog(i); w16(q + J_X, 12600); w16(q + J_Z, 0); w32(q + J_VEL, 0); w8(q + J_FRENTE, 128); w8(q + J_RUMO, 128); }
+    d = (int)psx_mod_call_guest(cpu, 0x80026A58u, cpu->gpr[31], (uint32_t)ec[0], (uint32_t)ec[1], 13088, (uint32_t)ec[4]) & 255;
+    w16(p + J_X, (uint16_t)ec[0]); w16(p + J_Z, (uint16_t)ec[1]); w8(p + J_FRENTE, (uint8_t)d); w8(p + J_RUMO, (uint8_t)d);
+    w16(b + J_X, (uint16_t)(ec[0] + 110)); w16(b + J_Z, (uint16_t)ec[1]); w16(b + J_Y, (uint16_t)-0x20); w32(b + J_VY, 0); w8(b + J_ACAO, 2);
+    psx_mod_call_guest(cpu, 0x800C26F4u, cpu->gpr[31], p, (uint32_t)d, (uint32_t)ec[2], (uint32_t)ec[3]); w8(DONO, 0);
+}
+
+static int passo(CPUState *cpu) {       /* um passo de um jogador: aqui dentro ele anda e gasta fôlego */
     static int resto[23], sobra[23][2];
     uint32_t p = cpu->gpr[4]; int c = v[CANSACO], id = r8(p + J_ID), antes, gasto, pct, pos[2], acao;
     if (v[DUR] != 100) c = c * 100 / v[DUR];
     if (id > 22) return 0;
+    if (ec_quem && id == ec_quem) { ec_quem = 0; chuta_ensaio(cpu, p); }
     if (fds_dribla(cpu, p)) return 1;
     pct = pct_corrida(p); acao = r8(p + J_ACAO);
     if (!correndo(acao)) pct = 100;
@@ -89,6 +131,21 @@ static int age(CPUState *cpu) {         /* um passo de um jogador: aqui dentro e
         t = d * pct + sobra[id][e];
         sobra[id][e] = t % 100;
         w16(q, (uint16_t)(pos[e] + t / 100));
+    }
+    return 1;
+}
+
+/* O passo inteiro, na cadência que o módulo de animações pede: animação, deslocamento e regras andam juntos. */
+static int age(CPUState *cpu) {
+    static uint16_t guardado[23]; uint32_t p = cpu->gpr[4], g[4], ra = cpu->gpr[31]; int id = r8(p + J_ID), n, a0, f0;
+    if (id > 22) return 0;
+    n = fds_ritmo(p); a0 = r16(p + J_ANIM); f0 = r8(p + J_QUADRO); memcpy(g, &cpu->gpr[4], sizeof g);
+    if (!n) { guardado[id] |= r16(p + J_APERTA); return 1; }       /* o botão apertado espera o próximo passo */
+    if (guardado[id]) { w16(p + J_APERTA, r16(p + J_APERTA) | guardado[id]); guardado[id] = 0; }
+    for (int i = 0; i < n; i++) {
+        if (i) { memcpy(&cpu->gpr[4], g, sizeof g); cpu->gpr[31] = ra; w16(p + J_APERTA, 0); }
+        if (!passo(cpu)) func_override_call_original(cpu);
+        fds_momentos(cpu, p, a0, f0); a0 = r16(p + J_ANIM); f0 = r8(p + J_QUADRO);
     }
     return 1;
 }
@@ -221,11 +278,212 @@ static int sorteia(CPUState *cpu) {     /* sorteio do jogo; só interfere enquan
     return 0;
 }
 
+/* ---- posicionamento ---- */
+static int s16(uint32_t a) { return (int16_t)r16(a); }
+static int entre(int x, int a, int b) { return x < a ? a : x > b ? b : x; }
+static int raiz(int n) { int r = 0; for (int b = 1 << 15; b; b >>= 1) if ((int64_t)(r + b) * (r + b) <= n) r += b; return r; }
+
+static int posto(CPUState *cpu) {       /* (jogador, &x, &z): lugar dele na formação para a bola de agora */
+    uint32_t p = cpu->gpr[4], px = cpu->gpr[5], pz = cpu->gpr[6]; int funcao = r8(p + 0x325), frente = r8(p + J_LADO) ? -1 : 1, x, z, m;
+    const int *w = vt[r8(p + J_TIME) & 1];
+    if (!w[LINHA] && !w[AVANCO] && w[LARG] == 100 && w[COMPACTO] == 100) return 0;
+    func_override_call_original(cpu);
+    x = s16(px); z = s16(pz);
+    if (w[COMPACTO] != 100) { int b = s16(0x80061E08u); x = b + (x - b) * 100 / w[COMPACTO]; }
+    m = funcao <= 8 ? w[LINHA] * 2 : funcao <= 13 ? w[LINHA] + w[AVANCO] : w[AVANCO] * 2;   /* zaga, meio, ataque */
+    x += frente * m * 130;                                                                  /* 260 unidades = 1 m */
+    w16(px, (uint16_t)entre(x, -0x32A0, 0x32A0));
+    w16(pz, (uint16_t)entre(fds_pct(z, w[LARG]), -0x2070, 0x2070));
+    return 1;
+}
+
+static int marca(CPUState *cpu) {       /* (marcador, quem ele marca, &x, &z) */
+    uint32_t alvo = JOG + (cpu->gpr[5] & 255) % 0x18 * JOG_TAM, px = cpu->gpr[6], pz = cpu->gpr[7]; int ax, az, m = VT(cpu->gpr[4], MARCA);
+    if (m == 100) return 0;
+    func_override_call_original(cpu);
+    ax = s16(alvo + J_X); az = s16(alvo + J_Z);
+    w16(px, (uint16_t)entre(ax + (s16(px) - ax) * 100 / m, -0x32A0, 0x32A0));
+    w16(pz, (uint16_t)entre(az + (s16(pz) - az) * 100 / m, -0x2070, 0x2070));
+    return 1;
+}
+
+static uint32_t aperta;                 /* um bit por jogador que deixa o lugar para pressionar a bola */
+static void escolhe_pressao(void) {
+    int dono = r8(DONO), lado, d[23]; uint32_t b;
+    aperta = 0;
+    int quantos;
+    if (r8(SUBFASE) != 1 || dono < 1 || dono > 22) return;
+    b = fds_jog(dono); lado = r8(b + J_LADO); quantos = vt[(r8(b + J_TIME) & 1) ^ 1][PRESSAO];
+    if (!quantos) return;
+    for (int i = 1; i < 23; i++) {
+        uint32_t p = fds_jog(i); int dx = s16(p + J_X) - s16(b + J_X), dz = s16(p + J_Z) - s16(b + J_Z);
+        d[i] = !r8(p + 1) || goleiro(p) || r8(p + J_LADO) == lado || !r8(p + 0x334) || i == r8(0x8007B846u + 2 * (lado ^ 1)) ? 0x7FFFFFFF : dx * dx + dz * dz;
+    }
+    for (int n = 0; n < quantos; n++) {
+        int m = 0;
+        for (int i = 1; i < 23; i++) if (d[i] < (m ? d[m] : 6500 * 6500)) m = i;      /* até 25 m */
+        if (!m) return;
+        aperta |= 1u << m; d[m] = 0x7FFFFFFF;
+    }
+}
+static int pensa(CPUState *cpu) {       /* a IA de um jogador; depois dela, quem pressiona troca de destino */
+    uint32_t p = cpu->gpr[4], b; int id = r8(p + J_ID);
+    if (!aperta || id > 22 || !(aperta >> id & 1)) return 0;
+    func_override_call_original(cpu);
+    if (r8(p + J_ACAO) != 7) return 1;                      /* só quem está correndo sem bola */
+    b = fds_jog(r8(DONO));
+    w16(p + 0x35A, r16(b + J_X)); w16(p + 0x35C, r16(b + J_Z));
+    w8(p + 0x34B, 0x30);
+    w16(p + J_SEGURA, r16(p + J_SEGURA) | r16(0x80075888u + 2u * r8(p + J_CTRL)));     /* botão de correr */
+    return 1;
+}
+
+/* ---- goleiro ---- */
+static int sai_do_gol(CPUState *cpu) {  /* adversário com a bola: decide se o goleiro abafa */
+    uint32_t p = cpu->gpr[4], b; int dono = r8(DONO), gx = r8(p + J_LADO) ? 0x3320 : -0x3320, dx, dz, d;
+    if (v[GOL_SAIDA] == 100) return 0;
+    if (dono < 1 || dono > 22 || r8(fds_jog(dono) + J_LADO) == r8(p + J_LADO)) return v[GOL_SAIDA] == 0;
+    b = fds_jog(dono); dx = s16(b + J_X) - gx; dz = s16(b + J_Z); d = raiz(dx * dx + dz * dz);
+    if (v[GOL_SAIDA] < 100) return d > 65 * v[GOL_SAIDA];   /* 25 m por 100% */
+    if (d > 1430 + (v[GOL_SAIDA] - 100) * 29) return 0;     /* 5,5 m, mais 11 m a cada 100% */
+    w16(p + J_SEGURA, r16(0x800758CEu + 2u * r8(p + J_CTRL)));
+    return 1;
+}
+static int alcanca(CPUState *cpu) {     /* a bola está nas mãos dele? a1 = raio, de 64 a 256 conforme o lance */
+    cpu->gpr[5] = (uint32_t)fds_pct((int)cpu->gpr[5], v[GOL_ALCANCE]);
+    return 0;
+}
+static void demora(void) {              /* tabela do jogo: quanto cada nível de defesa antecipa a reação */
+    static const int16_t era[8] = { -3, -2, -2, -1, -1, -1, 0, 0 };
+    static int posta;
+    uint32_t t = 0x80139604u; int nova = v[GOL_DEMORA], n;
+    if (!nova && !posta) return;
+    for (int i = 0; i < 8; i++) { n = s16(t + 2 * i); if (n != era[i] && n != era[i] - posta) return; }
+    for (int i = 0; i < 8; i++) w16(t + 2 * i, (uint16_t)(era[i] - nova));
+    posta = nova;
+}
+
+/* ---- contato ---- a rotina original com o tamanho do corpo e o peso do tranco soltos */
+static void tranco(uint32_t p) {
+    int t = v[TRANCO];
+    w8(p + 0x335, (uint8_t)(t ? entre(3 * t / 100, 1, 12) : 0));
+    if (t > 100) w32(p + J_VEL, r32(p + J_VEL) * (1300 - t) / 1200);
+}
+static int esbarra(CPUState *cpu) {     /* (1 = só quem aparece na tela) */
+    int so = cpu->gpr[4] & 255, r = fds_pct(144, v[CORPO]);
+    if (v[CORPO] == 100 && v[TRANCO] == 100) return 0;
+    for (int i = 1; i < 23; i++) { uint32_t p = fds_jog(i); if (r8(p + 0x335)) w8(p + 0x335, r8(p + 0x335) - 1); }
+    for (int i = 1; i < 22; i++) {
+        uint32_t p = fds_jog(i);
+        if (!r8(p + 1) || (so && r8(p + 0x338))) continue;
+        for (int j = i + 1; j < 23; j++) {
+            uint32_t q = fds_jog(j); int dx, dz, d, e, mx, mz;
+            if (!r8(q + 1) || (so && r8(q + 0x338))) continue;
+            dx = s16(q + J_X) - s16(p + J_X); dz = s16(q + J_Z) - s16(p + J_Z); d = dx * dx + dz * dz;
+            if (d > r * r) continue;
+            if (r8(p + J_LADO) != r8(q + J_LADO)) tranco(r8(q + 0x353) < r8(p + 0x353) - 2 ? q : p);
+            d = raiz(d); e = (r - d) / 2 + 2;
+            if (!d) dx = d = 1;
+            mx = dx * e / d; mz = dz * e / d;
+            if (!s16(p + J_Y) && !s16(q + J_Y)) {
+                if (r32(p + J_VEL) + r32(q + J_VEL)) {      /* andando: escorregam para o lado em vez de travar */
+                    if (abs(dz) < abs(dx)) mz += dz > 0 ? 8 : -8; else mx += r32(q + 8) < r32(p + 8) ? -8 : 8;
+                }
+            } else for (int k = 0; k < 2; k++) {
+                uint32_t o = k ? q : p;
+                if (!goleiro(o)) { w32(o + 8, r32(o + 8) * 8 / 10); w32(o + 16, r32(o + 16) * 8 / 10); }
+            }
+            w16(p + J_X, (uint16_t)(s16(p + J_X) - mx)); w16(p + J_Z, (uint16_t)(s16(p + J_Z) - mz));
+            w16(q + J_X, (uint16_t)(s16(q + J_X) + mx)); w16(q + J_Z, (uint16_t)(s16(q + J_Z) + mz));
+        }
+    }
+    return 1;
+}
+
+/* ---- escolhas do jogo que o projeto pode travar ---- */
+static void trava(uint32_t a, int novo, int *era, int *posto_) {
+    int agora = r8(a);
+    if (novo < 0) { if (*posto_ >= 0 && agora == *posto_) w8(a, (uint8_t)*era); *posto_ = -1; return; }
+    if (agora != *posto_) *era = agora;
+    if (agora != novo) w8(a, (uint8_t)novo);
+    *posto_ = novo;
+}
+/* ---- medidas ---- o que os jogadores fizeram, somado quadro a quadro com a bola rolando ("Antes e depois") */
+static struct { double n, bx, bxx, d[3], bd[3], larg, nl, marca, nm, perto, np, gol, ng, vel, nv, tropeca, junto; } med;
+static struct { double n, d[3], larg, marca, nm, perto, np; } medt[2];       /* o mesmo, só de um time */
+static double dist(uint32_t a, uint32_t b) {
+    double x = (int16_t)r16(a + J_X) - (int16_t)r16(b + J_X), z = (int16_t)r16(a + J_Z) - (int16_t)r16(b + J_Z); return sqrt(x * x + z * z) / 260;
+}
+static void mede(void) {
+    int dono = r8(DONO); double bx = (int16_t)r16(JOG + J_X) / 260.0;
+    if (r8(SUBFASE) != 1 || r8(PARADA)) return;
+    for (int l = 0; l < 2; l++) {           /* fundura = metros à frente do próprio gol */
+        double s[3] = { 0 }, z0 = 1e9, z1 = -1e9, b = (l ? -bx : bx) + 50.3; int c[3] = { 0 }, t = 0;
+        for (int i = 1; i < 23; i++) {
+            uint32_t p = fds_jog(i); int f = r8(p + 0x325), g = f <= 8 ? 0 : f <= 13 ? 1 : 2; double x = (int16_t)r16(p + J_X) / 260.0, z = (int16_t)r16(p + J_Z) / 260.0;
+            if (!r8(p + 1) || goleiro(p) || (r8(p + J_LADO) & 1) != l) continue;
+            s[g] += (l ? -x : x) + 50.3; c[g]++; t = r8(p + J_TIME) & 1; if (z < z0) z0 = z; if (z > z1) z1 = z;
+        }
+        if (!c[0] || !c[1] || !c[2]) continue;
+        med.n++; med.bx += b; med.bxx += b * b; med.larg += z1 - z0; med.nl++; medt[t].n++; medt[t].larg += z1 - z0;
+        for (int g = 0; g < 3; g++) { s[g] /= c[g]; medt[t].d[g] += s[g]; med.d[g] += s[g]; med.bd[g] += s[g] * b; }
+    }
+    for (int i = 1; i < 23; i++) {
+        uint32_t p = fds_jog(i); int m = r8(p + 0x37C);
+        if (!r8(p + 1)) continue;
+        med.tropeca += r8(p + 0x335) > 0; med.vel += r32(p + J_VEL); med.nv++;
+        if (r8(p + 0x383) == 15 && m > 0 && m < 23) { double x = dist(p, fds_jog(m)); int t = r8(p + J_TIME) & 1; med.marca += x; med.nm++; medt[t].marca += x; medt[t].nm++; }
+        for (int j = i + 1; j < 23; j++) if (r8(fds_jog(j) + 1) && dist(p, fds_jog(j)) < .55) med.junto++;
+    }
+    if (dono > 0 && dono < 23) {
+        uint32_t q = fds_jog(dono); int l = r8(q + J_LADO) & 1; double v4[4] = { 99, 99, 99, 99 };
+        for (int i = 1; i < 23; i++) {
+            uint32_t p = fds_jog(i); double x = dist(p, q);
+            if (!r8(p + 1) || goleiro(p) || (r8(p + J_LADO) & 1) == l) continue;
+            for (int k = 0; k < 4; k++) if (x < v4[k]) { double t = v4[k]; v4[k] = x; x = t; }
+        }
+        med.perto += (v4[0] + v4[1] + v4[2] + v4[3]) / 4; med.np++; { int t = (r8(q + J_TIME) & 1) ^ 1; medt[t].perto += (v4[0] + v4[1] + v4[2] + v4[3]) / 4; medt[t].np++; }
+        for (int i = 1; i < 23; i += 11) { uint32_t p = fds_jog(i); int e = r8(p + J_LADO) & 1; double gx = e ? 51.08 : -51.08, qx = (int16_t)r16(q + J_X) / 260.0, qz = (int16_t)r16(q + J_Z) / 260.0, x = (int16_t)r16(p + J_X) / 260.0, z = (int16_t)r16(p + J_Z) / 260.0;
+            if (e != l && hypot(qx - gx, qz) < 25) { med.gol += hypot(x - gx, z); med.ng++; } }
+    }
+}
+static int medidas(const char *a, char *r, int cap) {
+    static const char *const nome[3] = { "defesa", "meio", "ataque" }; double n = med.n > 0 ? med.n : 1, det = n * med.bxx - med.bx * med.bx; int k;
+#define DIV(x, y) ((y) > 0 ? (x) / (y) : 0)
+    k = snprintf(r, cap, "{\"quadros\":%.0f,\"bola\":%.2f", med.n / 2, med.bx / n);
+    for (int g = 0; g < 3; g++) {           /* reta fundura × bola: "no_meio" compara partidas com a bola em lugares diferentes */
+        double inc = det > 1 ? (n * med.bd[g] - med.bx * med.d[g]) / det : 0, cte = (med.d[g] - inc * med.bx) / n;
+        k += snprintf(r + k, cap - k, ",\"%s\":%.2f,\"%s_no_meio\":%.2f,\"%s_acompanha\":%.2f", nome[g], med.d[g] / n, nome[g], cte + inc * 50.3, nome[g], inc);
+    }
+    k += snprintf(r + k, cap - k, ",\"largura\":%.2f,\"marcacao\":%.2f,\"pressao\":%.2f,\"goleiro\":%.2f,\"velocidade\":%.2f,\"tropecos\":%.3f,\"encostados\":%.3f,\"times\":[",
+        DIV(med.larg, med.nl), DIV(med.marca, med.nm), DIV(med.perto, med.np), DIV(med.gol, med.ng), DIV(med.vel, med.nv), med.tropeca * 2 / n, med.junto * 2 / n);
+    for (int t = 0; t < 2; t++) k += snprintf(r + k, cap - k, "%s{\"defesa\":%.2f,\"meio\":%.2f,\"ataque\":%.2f,\"largura\":%.2f,\"marcacao\":%.2f,\"pressao\":%.2f}", t ? "," : "",
+        DIV(medt[t].d[0], medt[t].n), DIV(medt[t].d[1], medt[t].n), DIV(medt[t].d[2], medt[t].n), DIV(medt[t].larg, medt[t].n), DIV(medt[t].marca, medt[t].nm), DIV(medt[t].perto, medt[t].np));
+    k += snprintf(r + k, cap - k, "]}");
+    if (strstr(a, "zera")) { memset(&med, 0, sizeof med); memset(medt, 0, sizeof medt); }
+    return k;
+}
+
+static void quadro(void) {
+    static int era[3], posto_[3] = { -1, -1, -1 };
+    taticas();
+    if (r8(FASE) != 6) { posto_[0] = posto_[1] = posto_[2] = -1; aperta = 0; return; }
+    trava(0x8007B8A5u, v[DIFIC] - 1, &era[0], &posto_[0]);
+    for (int t = 0; t < 2; t++) trava(0x800758FFu + t, vt[t][MENTE] - 1, &era[1 + t], &posto_[1 + t]);
+    demora(); escolhe_pressao(); mede();
+}
+
 static int comando(const char *a, char *r, int cap) {
     if (!strcmp(a, "gameplay")) {
         int n = snprintf(r, cap, "{");
         for (int i = 0; i < NP && n < cap - 48; i++) n += snprintf(r + n, cap - n, "%s\"%s\":%d", i ? "," : "", def[i].nome, v[i]);
         return n + snprintf(r + n, cap - n, "}");
+    }
+    if (!strncmp(a, "medidas", 7)) return medidas(a, r, cap);
+    if (!strncmp(a, "chute_ensaio ", 13)) {
+        if (fds_lista(a + 13, ec, 5) < 5 || !fds_bola_rola()) return snprintf(r, cap, "{\"erro\":\"x z forca altura alvo, com a bola rolando\"}");
+        for (int i = 2; i < 23; i++) if (i != 12 && !r8(fds_jog(i) + J_LADO)) { ec_quem = i; break; }
+        return snprintf(r, cap, "{\"jogador\":%d}", ec_quem);
     }
     if (!strncmp(a, "ensaio", 6)) {
         int n[3] = { 0, 0, 0 };
@@ -244,7 +502,7 @@ static int comando(const char *a, char *r, int cap) {
     return 0;
 }
 
-const FdsModulo fds_gameplay = { "gameplay", carrega, NULL, NULL, comando };
+const FdsModulo fds_gameplay = { "gameplay", carrega, quadro, NULL, comando };
 
 PSX_MOD_CONSTRUCTOR(registra_fds_gameplay) {
     for (int i = 0; i < NP; i++) v[i] = def[i].padrao;
@@ -255,5 +513,11 @@ PSX_MOD_CONSTRUCTOR(registra_fds_gameplay) {
     FDS_TROCA("bate", 0x800C26F4u, bate, 0x27BDFFE0u, 0x3C028007u, 0x8C425710u, 0x00804021u);
     FDS_TROCA("bola", 0x800C20ECu, bola_ou_ensaio, 0x27BDFFE8u, 0x3C068007u, 0x24C654E0u, 0xAFB00010u);
     FDS_TROCA("relogio", 0x800C730Cu, relogio, 0x3C028007u, 0x8C42591Cu, 0x27BDFFD8u, 0xAFB10014u);
+    FDS_TROCA("posto", 0x80025BACu, posto, 0x27BDFFD0u, 0x00803821u, 0x3C022E8Bu, 0xAFB00028u);
+    FDS_TROCA("marca", 0x8012CFD0u, marca, 0x27BDFF88u, 0xAFB10054u, 0x00808821u, 0xAFB40060u);
+    FDS_TROCA("pensa", 0x800D6014u, pensa, 0x27BDFFE0u, 0xAFB00010u, 0x00808021u, 0xAFB10014u);
+    FDS_TROCA("saida", 0x800F3AC8u, sai_do_gol, 0x27BDFFC0u, 0xAFB00020u, 0x00808021u, 0xAFBF0038u);
+    FDS_TROCA("maos", 0x8011A0C8u, alcanca, 0x27BDFFD8u, 0xAFB1001Cu, 0x00A08821u, 0x3C028007u);
+    FDS_TROCA("contato", 0x80027880u, esbarra, 0x27BDFFC0u, 0xAFBE0038u, 0x0080F021u, 0xAFB60030u);
     FDS_TROCA("falta", 0x800B3C9Cu, falta, 0x27BDFFE0u, 0xAFB10014u, 0x00808821u, 0xAFB00010u);
 }

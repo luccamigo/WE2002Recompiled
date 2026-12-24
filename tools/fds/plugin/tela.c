@@ -36,7 +36,7 @@ static volatile uint32_t quadros_gl;
 
 /* ---- letras ---- */
 #define ATL 2048
-#define NFONTE 10
+#define NFONTE 11       /* a última é a dos nomes da abertura (clubes.c) */
 typedef struct { uint8_t *dados; stbtt_fontinfo f; char nome[72]; } Fonte;
 typedef struct { uint32_t chave; int16_t x, y, w, h, ox, oy; } Glifo;      /* chave = fonte, tamanho e letra */
 static Fonte fonte[NFONTE];
@@ -86,6 +86,38 @@ static Glifo *pega(int nf, int px, int c) {
     atl_x += w + 2; if (h + 2 > atl_h) atl_h = h + 2;
     atl_n++; atl_sujo = 1;
     return &glifo[i];
+}
+
+int tela_alfa(int nf, float px, const char *t, float inclina, int max, uint8_t *b, int w, int h, int base) {
+    enum { G = 64 };
+    static uint8_t g[G * G]; float s, sx, x = 0, maior = 0; int c, ant = 0, av, lsb, dir = 0; const char *p = t;
+    const stbtt_fontinfo *f;
+    memset(b, 0, (size_t)w * (size_t)h);
+    if (nf < 0 || nf >= NFONTE || !fonte[nf].dados) return 0;
+    f = &fonte[nf].f; s = sx = stbtt_ScaleForPixelHeight(f, px);
+    while ((c = letra(&p)) != 0) { if (ant) x += stbtt_GetCodepointKernAdvance(f, ant, c) * s; stbtt_GetCodepointHMetrics(f, c, &av, &lsb); x += av * s; ant = c; }
+    maior = x + inclina * (float)base;
+    if (maior > (float)max && x > 0) sx = s * ((float)max - inclina * (float)base) / x;
+    x = 0; ant = 0; p = t;
+    while ((c = letra(&p)) != 0) {
+        int x0, y0, x1, y1, gw, gh;
+        if (ant) x += stbtt_GetCodepointKernAdvance(f, ant, c) * sx;
+        stbtt_GetCodepointBitmapBoxSubpixel(f, c, sx, s, x - (float)(int)x, 0, &x0, &y0, &x1, &y1); gw = x1 - x0; gh = y1 - y0;
+        if (gw > 0 && gh > 0 && gw <= G && gh <= G) {
+            stbtt_MakeCodepointBitmapSubpixel(f, g, gw, gh, G, sx, s, x - (float)(int)x, 0, c);
+            for (int j = 0; j < gh; j++) {
+                const int yy = base + y0 + j; const float d = inclina * (float)(base - yy), fr = d - (float)(int)d;
+                if (yy < 0 || yy >= h || d < 0) continue;
+                for (int i = 0; i <= gw; i++) {
+                    const int xx = (int)x + x0 + i + (int)d;
+                    const float v = (i < gw ? (float)g[j * G + i] * (1 - fr) : 0) + (i ? (float)g[j * G + i - 1] * fr : 0) + (xx >= 0 && xx < w ? (float)b[yy * w + xx] : 0);
+                    if (xx >= 0 && xx < w && v >= 1) { b[yy * w + xx] = (uint8_t)(v > 255 ? 255 : v); if (v > 90 && xx >= dir) dir = xx + 1; }
+                }
+            }
+        }
+        stbtt_GetCodepointHMetrics(f, c, &av, &lsb); x += av * sx; ant = c;
+    }
+    return dir;
 }
 
 /* ---- imagens ---- ficam até o jogo fechar: o nome vem do conteúdo, então nunca envelhecem */
