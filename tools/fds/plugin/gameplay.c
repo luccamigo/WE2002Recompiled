@@ -52,14 +52,35 @@ static void carrega(void) {
     const FdsSec *s = fds_acha("gameplay", 0);
     for (int i = 0; i < NP; i++) poe(i, fds_num(s, def[i].nome, def[i].padrao));
 }
+/* As duas formas do time: com_bola e sem_bola = "x:y" de cada um dos dez, nas mesmas casas da formação.
+ * O jogo original põe cada um no lugar só pela bola; aqui o lugar também depende de quem está com ela. */
+static struct { int tem[2], d[2][20]; double com; } forma_[2];  /* com: 0 = sem a bola, 1 = com ela, e o caminho entre as duas */
+static int transicao = 30;              /* quadros para o time passar de uma forma para a outra */
+static void le_formas(int t, const FdsSec *s) {
+    static const char *const nome[2] = { "sem_bola", "com_bola" };
+    for (int f = 0; f < 2; f++) {
+        int q[20];
+        if (fds_lista(fds_txt(s, nome[f], ""), q, 20) != 20) continue;
+        for (int i = 0; i < 20; i++) q[i] = q[i] < 0 ? 0 : q[i] > (i & 1 ? 104 : 48) ? (i & 1 ? 104 : 48) : q[i];
+        memcpy(forma_[t].d[f], q, sizeof q); forma_[t].tem[f] = 1;
+    }
+}
+/* quem tem a bola; solta, vale o último que tocou */
+static void posse(void) {
+    int d = r8(DONO), t; if (d < 1 || d > 22) d = r8(0x8007B843u);
+    if (d < 1 || d > 22) return;
+    t = r8(fds_jog(d) + J_TIME) & 1;
+    for (int i = 0; i < 2; i++) { double alvo = i == t, passo = 1.0 / transicao, x = alvo - forma_[i].com; forma_[i].com += x > passo ? passo : x < -passo ? -passo : x; }
+}
 /* [tatica] times = vagas que jogam assim; campo ausente segue o ajuste geral */
 static void taticas(void) {
     const FdsSec *s;
+    for (int t = 0; t < 2; t++) forma_[t].tem[0] = forma_[t].tem[1] = 0;
     for (int t = 0; t < 2; t++) memcpy(vt[t], v, sizeof v);
     for (int n = 0; (s = fds_acha("tatica", n)) != NULL; n++) {
         int q[8], k = fds_lista(fds_txt(s, "times", ""), q, 8);
         for (int t = 0; t < 2; t++) for (int j = 0; j < k; j++) if (q[j] == r8(TIMES + t))
-            for (int i = MENTE; i <= PRESSAO; i++) { int x = fds_num(s, def[i].nome, v[i]); vt[t][i] = x < def[i].min ? def[i].min : x > def[i].max ? def[i].max : x; }
+            { for (int i = MENTE; i <= PRESSAO; i++) { int x = fds_num(s, def[i].nome, v[i]); vt[t][i] = x < def[i].min ? def[i].min : x > def[i].max ? def[i].max : x; } le_formas(t, s); }
     }
 }
 
@@ -283,12 +304,31 @@ static int s16(uint32_t a) { return (int16_t)r16(a); }
 static int entre(int x, int a, int b) { return x < a ? a : x > b ? b : x; }
 static int raiz(int n) { int r = 0; for (int b = 1 << 15; b; b >>= 1) if ((int64_t)(r + b) * (r + b) <= n) r += b; return r; }
 
-static int posto(CPUState *cpu) {       /* (jogador, &x, &z): lugar dele na formação para a bola de agora */
-    uint32_t p = cpu->gpr[4], px = cpu->gpr[5], pz = cpu->gpr[6]; int funcao = r8(p + 0x325), frente = r8(p + J_LADO) ? -1 : 1, x, z, m;
-    const int *w = vt[r8(p + J_TIME) & 1];
-    if (!w[LINHA] && !w[AVANCO] && w[LARG] == 100 && w[COMPACTO] == 100) return 0;
+#define CASAS 0x80061E18u               /* formação em campo: 20 bytes por time, dez x e dez y */
+/* alvos: no mesmo instante, o lugar que o jogo daria e o que a forma dá, somados sem e com a bola */
+static int alvos_; static double alvo_[2][23][5];
+/* a conta do jogo, com o jogador na casa da forma f; sem a forma, na dele mesmo */
+static void lugar(CPUState *cpu, int t, int i, int f, int *x, int *z) {
+    uint32_t p = cpu->gpr[4], px = cpu->gpr[5], pz = cpu->gpr[6], cx = CASAS + (uint32_t)(t * 20 + i), cy = cx + 10; int ax = r8(cx), ay = r8(cy);
+    if (f < 2 && forma_[t].tem[f]) { w8(cx, (uint8_t)forma_[t].d[f][i * 2]); w8(cy, (uint8_t)forma_[t].d[f][i * 2 + 1]); }
     func_override_call_original(cpu);
-    x = s16(px); z = s16(pz);
+    w8(cx, (uint8_t)ax); w8(cy, (uint8_t)ay); *x = s16(px); *z = s16(pz);
+    cpu->gpr[4] = p; cpu->gpr[5] = px; cpu->gpr[6] = pz;
+}
+static int posto(CPUState *cpu) {       /* (jogador, &x, &z): lugar dele na formação para a bola de agora */
+    uint32_t p = cpu->gpr[4], px = cpu->gpr[5], pz = cpu->gpr[6]; int funcao = r8(p + 0x325), frente = r8(p + J_LADO) ? -1 : 1, x, z, m, t = r8(p + J_TIME) & 1;
+    const int *w = vt[t], id = r8(p + J_ID), formas = (forma_[t].tem[0] || forma_[t].tem[1]) && !goleiro(p) && id > 1 && id < 23 && r8(SUBFASE) == 1;
+    if (!w[LINHA] && !w[AVANCO] && w[LARG] == 100 && w[COMPACTO] == 100 && !formas) return 0;
+    if (formas) {
+        const int i = (id - 2) % 11; const double c = forma_[t].com; int a[2] = { 0, 0 }, b[2] = { 0, 0 };
+        if (c < 1) lugar(cpu, t, i, 0, &a[0], &a[1]);
+        if (c > 0) lugar(cpu, t, i, 1, &b[0], &b[1]);
+        x = (int)(a[0] * (1 - c) + b[0] * c); z = (int)(a[1] * (1 - c) + b[1] * c);
+        if (alvos_ && (c <= 0 || c >= 1)) {
+            double *k = alvo_[c >= 1][id]; int o[2]; lugar(cpu, t, i, 2, &o[0], &o[1]);
+            k[0]++; k[1] += frente * o[0] / 260.0 + 51.1; k[2] -= frente * o[1] / 260.0; k[3] += frente * x / 260.0 + 51.1; k[4] -= frente * z / 260.0;
+        }
+    } else { func_override_call_original(cpu); x = s16(px); z = s16(pz); }
     if (w[COMPACTO] != 100) { int b = s16(0x80061E08u); x = b + (x - b) * 100 / w[COMPACTO]; }
     m = funcao <= 8 ? w[LINHA] * 2 : funcao <= 13 ? w[LINHA] + w[AVANCO] : w[AVANCO] * 2;   /* zaga, meio, ataque */
     x += frente * m * 130;                                                                  /* 260 unidades = 1 m */
@@ -447,6 +487,46 @@ static void mede(void) {
             if (e != l && hypot(qx - gx, qz) < 25) { med.gol += hypot(x - gx, z); med.ng++; } }
     }
 }
+/* onde cada um ficou em média, com e sem a bola, em metros: frente a partir do próprio gol, direita a partir do meio */
+static struct { double n[2], s[2][23][2]; } mapa_[2];
+static void mede_mapa(void) {
+    int d = r8(DONO), quem; if (r8(SUBFASE) != 1 || r8(PARADA)) return;
+    if (d < 1 || d > 22) d = r8(0x8007B843u);
+    if (d < 1 || d > 22) return;
+    quem = r8(fds_jog(d) + J_TIME) & 1;
+    for (int t = 0; t < 2; t++) mapa_[t].n[t == quem]++;
+    for (int i = 1; i < 23; i++) {
+        uint32_t p = fds_jog(i); int t = r8(p + J_TIME) & 1; double f = r8(p + J_LADO) ? -1 : 1;
+        mapa_[t].s[t == quem][i][0] += f * (int16_t)r16(p + J_X) / 260.0 + 51.1; mapa_[t].s[t == quem][i][1] -= f * (int16_t)r16(p + J_Z) / 260.0;
+    }
+}
+static int mapa(const char *a, char *r, int cap) {
+    int k = snprintf(r, cap, "{\"times\":[");
+    for (int t = 0; t < 2; t++) {
+        k += snprintf(r + k, cap - k, "%s{\"vaga\":%d,\"formas\":%d", t ? "," : "", r8(TIMES + t), forma_[t].tem[0] + 2 * forma_[t].tem[1]);
+        for (int c = 0; c < 2; c++) {
+            double n = mapa_[t].n[c] > 0 ? mapa_[t].n[c] : 1; int m = 0;
+            k += snprintf(r + k, cap - k, ",\"%s\":{\"quadros\":%.0f,\"lugar\":[", c ? "com" : "sem", mapa_[t].n[c]);
+            for (int i = 1; i < 23; i++) if ((r8(fds_jog(i) + J_TIME) & 1) == t) k += snprintf(r + k, cap - k, "%s[%.1f,%.1f]", m++ ? "," : "", mapa_[t].s[c][i][0] / n, mapa_[t].s[c][i][1] / n);
+            k += snprintf(r + k, cap - k, "]}");
+        }
+        k += snprintf(r + k, cap - k, "}");
+    }
+    k += snprintf(r + k, cap - k, "]}");
+    if (strstr(a, "zera")) memset(mapa_, 0, sizeof mapa_);
+    return k;
+}
+static int alvos(const char *a, char *r, int cap) {   /* [jogador, contas, frente e lado do jogo, frente e lado da forma] */
+    int k = snprintf(r, cap, "{");
+    for (int c = 0; c < 2; c++) {
+        int m = 0; k += snprintf(r + k, cap - k, "%s\"%s\":[", c ? "," : "", c ? "com" : "sem");
+        for (int i = 1; i < 23; i++) { const double *v = alvo_[c][i]; if (v[0] > 0) k += snprintf(r + k, cap - k, "%s[%d,%.0f,%.1f,%.1f,%.1f,%.1f]", m++ ? "," : "", i, v[0], v[1] / v[0], v[2] / v[0], v[3] / v[0], v[4] / v[0]); }
+        k += snprintf(r + k, cap - k, "]");
+    }
+    k += snprintf(r + k, cap - k, "}");
+    if (strstr(a, "zera")) memset(alvo_, 0, sizeof alvo_), alvos_ = 1;
+    return k;
+}
 static int medidas(const char *a, char *r, int cap) {
     static const char *const nome[3] = { "defesa", "meio", "ataque" }; double n = med.n > 0 ? med.n : 1, det = n * med.bxx - med.bx * med.bx; int k;
 #define DIV(x, y) ((y) > 0 ? (x) / (y) : 0)
@@ -470,7 +550,7 @@ static void quadro(void) {
     if (r8(FASE) != 6) { posto_[0] = posto_[1] = posto_[2] = -1; aperta = 0; return; }
     trava(0x8007B8A5u, v[DIFIC] - 1, &era[0], &posto_[0]);
     for (int t = 0; t < 2; t++) trava(0x800758FFu + t, vt[t][MENTE] - 1, &era[1 + t], &posto_[1 + t]);
-    demora(); escolhe_pressao(); mede();
+    demora(); escolhe_pressao(); posse(); mede(); mede_mapa();
 }
 
 static int comando(const char *a, char *r, int cap) {
@@ -480,6 +560,8 @@ static int comando(const char *a, char *r, int cap) {
         return n + snprintf(r + n, cap - n, "}");
     }
     if (!strncmp(a, "medidas", 7)) return medidas(a, r, cap);
+    if (!strncmp(a, "mapa", 4)) return mapa(a, r, cap);
+    if (!strncmp(a, "alvos", 5)) return alvos(a, r, cap);
     if (!strncmp(a, "chute_ensaio ", 13)) {
         if (fds_lista(a + 13, ec, 5) < 5 || !fds_bola_rola()) return snprintf(r, cap, "{\"erro\":\"x z forca altura alvo, com a bola rolando\"}");
         for (int i = 2; i < 23; i++) if (i != 12 && !r8(fds_jog(i) + J_LADO)) { ec_quem = i; break; }

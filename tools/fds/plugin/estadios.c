@@ -103,7 +103,8 @@ static void placar(void) {
 }
 static void texturas(void) {
     const uint32_t *r = pr_;
-    manda(768, 0, 128, 256, ptex); manda(896, 0, 128, 256, ptex + 32768); fase_ = 0; paletas(0, 0xFFF);
+    for (uint32_t y = 0; y < 64; y++) manda(768, y, 96, 1, ptex + y * 128);     /* (864,0) 32 x 64 é da textura dos rostos (rostos.c) */
+    manda(768, 64, 128, 192, ptex + 64 * 128); manda(896, 0, 128, 256, ptex + 32768); fase_ = 0; paletas(0, 0xFFF);
     for (int i = 0; i < nr; i++) {
         uint32_t w = r[1] & 0xFFFF, h = r[1] >> 16;
         if ((int)r[2] < 0 || (int)r[2] == r8(ESTADIO)) manda(r[0] & 0xFFFF, r[0] >> 16, w, h, (const uint16_t *)(r + 3));

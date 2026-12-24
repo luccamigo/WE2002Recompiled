@@ -42,6 +42,28 @@ static struct { int tem, ano, dia, pos; char clube[32], comp[40]; } slot[3];
 #define AZUL 0x5AB0FFFFu
 #define ESCURO 0x0B1220FFu
 static Cor rgb(uint32_t c) { return c << 8 | 255; }
+/* Visual retrô: as mesmas telas, com as cores, os cantos retos e as letras dos menus do projeto. */
+static int retro, azul_, letra_[2] = { 0, 1 };
+static Cor cor_(Cor c) {
+    static const struct { Cor de, para; } t[] = { { PAINEL, 0x0C2252FF }, { LINHA_, 0x2A56A8FF }, { ESCURO, 0x040817FF }, { 0x101A2EFF, 0x0E1A50FF }, { 0x0E1728FF, 0x071235FF }, { 0x141D2EFF, 0x091840FF },
+        { 0x121A29FF, 0x061233FF }, { 0x131C2CFF, 0x071538FF }, { 0x131C2EFF, 0x071538FF }, { 0x1B2740FF, 0x0F2B66FF }, { 0x25405FFF, 0x2F7BE6FF }, { 0x1E3450FF, 0x123C93FF }, { 0x1A2E48FF, 0x123C93FF }, { 0x111A2BF0, 0x0C2660F0 }, { CINZA, 0xB9C6E4FF }, { FRACO, 0x7C93C4FF }, { AMARELO, 0xFFD84AFF } };
+    if (retro) for (int i = 0; i < (int)(sizeof t / sizeof *t); i++) if (t[i].de == c) return t[i].para;
+    return c;
+}
+static void ret_(float x, float y, float w, float h, Cor a, Cor b, float r, float bo, Cor cb) {
+    if (retro) {
+        if (r * 2 != w || w > 24) r = 0;
+        if (bo > 0 && cb == VERDE) cb = 0xF4F6FFFFu;
+        if ((azul_ = a == VERDE && w >= 100 && h > 24)) { a = 0x25405FFFu; b = 0x1E3450FFu; bo = 2; cb = 0xF4F6FFFFu; }   /* botão em foco: letra branca */
+        if (a == PAINEL && bo <= 0 && w > 300 && h >= 100) { bo = 2; cb = 0x2A7BE4FFu; }
+    }
+    tela_ret(x, y, w, h, cor_(a), cor_(b), r, bo, cor_(cb));
+}
+static float larg_(int f, float t, const char *s) { return tela_largura(letra_[f & 1], t, s); }
+static float texto_(int f, float t, float x, float y, Cor c, const char *s) { return tela_texto(letra_[f & 1], t, x, y, azul_ && c == ESCURO ? BRANCO : cor_(c), s); }
+#define tela_ret ret_
+#define tela_largura larg_
+#define tela_texto texto_
 static char *q_(void) { static char b[24][200]; static int i; return b[i = (i + 1) % 24]; }
 static const char *f_(const char *f, ...) { char *b = q_(); va_list a; va_start(a, f); vsnprintf(b, 200, f, a); va_end(a); return b; }
 static const char *din(int v) { char *b = q_(); return cm_milhares(v, b, 200); }
@@ -90,13 +112,14 @@ static void pos_(int p, float x, float y) { static const Cor c[4] = { 0xD9A441FF
 static const char *data_(int dia, int ano) { static const char *const s[7] = { "seg", "ter", "qua", "qui", "sex", "s\xC3\xA1" "b", "dom" }; int d, m, a, w; cm_data(M, dia, &d, &m, &a, &w); return ano ? f_("%s, %02d/%02d/%d", s[w % 7], d, m, a) : f_("%s, %02d/%02d", s[w % 7], d, m); }
 static int posicao_em(int k, int c) { static Posicao t[MAXC]; int n = cm_tabela(M, k, -1, t); for (int i = 0; i < n; i++) if (t[i].clube == c) return i + 1; return 0; }
 static void cabecalho(const char *t, const char *dir) {
-    float x = 48; if (EU >= 0) { escudo(EU, 48, 26, 52); x = 116; }
+    float x = 48; if (retro) { ret_(0, 16, 1280, 76, 0x25405FFFu, 0x1E3450FFu, 0, 0, 0); cx(0, 13, 1280, 3, 0x0E8A45FFu, 0); }
+    if (EU >= 0) { escudo(EU, 48, 26, 52); x = 116; }
     te(1, 38, x, 26, BRANCO, t);
     te(0, 19, x, 64, CINZA, EU >= 0 ? f_("%s, temporada %d", CL(EU)->nome, M->ano) : f_("Sem clube, temporada %d", M->ano));
     if (dir) td(1, 22, 1232, 34, BRANCO, dir);
     cx(48, 96, 1184, 2, LINHA_, 0);
 }
-static void abas_(const char *const *n, int q, int s) { float x = 48; for (int i = 0; i < q; i++) { float w = tela_largura(1, 19, n[i]) + 28; cx(x, 108, w, 34, i == s ? VERDE : PAINEL, 8); te(1, 19, x + 14, 116, i == s ? ESCURO : CINZA, n[i]); x += w + 8; } }
+static void abas_(const char *const *n, int q, int s) { float x = 48; for (int i = 0; i < q; i++) { float w = tela_largura(1, 19, n[i]) + 28; cx(x, 108, w, 34, i == s ? retro ? 0x25405FFFu : VERDE : PAINEL, 8); te(1, 19, x + 14, 116, i == s ? retro ? BRANCO : ESCURO : CINZA, n[i]); x += w + 8; } }
 
 typedef void (*Linha)(int i, float x, float y, float w, float h);
 static void rol(int n, float x, float y, float w, float h, int vis, const char *nada, Linha f) {
@@ -709,7 +732,9 @@ static void desenha(void) {
     static void (*const f[NTELA])(void) = { NULL, t_inicio, t_clubes, t_central, t_elenco, t_escala, t_mercado, t_prop, t_elenco, t_tabelas, t_jogos, t_fin, t_metas, t_num, t_not, t_conv, t_placar, t_virada };
     tela_comeca();
     if (T) {
-        tela_ret(-4000, -4000, 9280, 8720, ESCURO, ESCURO, 0, 0, 0); tela_ret(0, 0, TELA_L, TELA_A, 0x101A2EFF, ESCURO, 0, 0, 0); f[T]();
+        tela_ret(-4000, -4000, 9280, 8720, ESCURO, ESCURO, 0, 0, 0); tela_ret(0, 0, TELA_L, TELA_A, retro ? ESCURO : 0x101A2EFF, retro ? 0x101A2EFF : ESCURO, 0, 0, 0);
+        if (retro) { cx(22, 0, 3, 720, 0x1B49C455u, 0); cx(1254, 0, 3, 720, 0x1B49C4AAu, 0); cx(0, 664, 1280, 3, 0x0E8A45FFu, 0); }
+        f[T]();
         if (P) { tela_ret(-4000, -4000, 9280, 8720, 0x060A12C0, 0x060A12C0, 0, 0, 0); if (P == P_JOG) j_jog(); else if (P == P_OFERTA) j_oferta(); else if (P == P_JOGO) j_jogo(); else j_msg(); }
         if (aviso[0] && fds_quadro() < aviso_ate) { float w = tela_largura(1, 22, cabe(1, 22, aviso, 900)) + 48; tela_ret(640 - w / 2, 24, w, 46, 0x25405FFF, 0x25405FFF, 23, 2, AMARELO); tc(1, 22, 640, 36, BRANCO, cabe(1, 22, aviso, 900)); }
     } else if (capa_) {
@@ -744,6 +769,7 @@ static void carrega(void) {
     fecha_tudo(); tem = 0; bt_abre = 0; free(dados); dados = NULL;
     if (!s || !cm_regras()) { sujo = 0; return; }
     dados = fds_le(fds_txt(s, "dados", "carreira.bin"), &ndados); if (!dados) { fds_erro("carreira: falta carreira.bin no pacote"); return; }
+    retro = !strcmp(fds_txt(s, "visual", ""), "retro"); letra_[0] = fds_num(s, "letra", 0); letra_[1] = fds_num(s, "letra_titulo", 1);
     b = fds_txt(s, "botao", ""); { static const struct { const char *n; int b; } n[] = { { "select", B_SELECT }, { "l1", B_L1 }, { "r1", B_R1 }, { "l2", B_L2 }, { "r2", B_R2 }, { "triangulo", B_TRI }, { "quadrado", B_QUAD } }; for (int i = 0; i < 7; i++) if (!strcmp(n[i].n, b)) bt_abre = n[i].b; }
     if (!tela_fonte(0, "fontes/normal.ttf") | !tela_fonte(1, "fontes/forte.ttf")) { fds_erro("carreira: falta a letra no pacote"); return; }
     tem = 1; tela_liga();

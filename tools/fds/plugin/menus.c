@@ -9,8 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { CAIXA, TEXTO, IMAGEM, BOTAO, LISTA, TABELA, BARRA, OPCAO };
-static const char *const TIPO[] = { "caixa", "texto", "imagem", "botao", "lista", "tabela", "barra", "opcao" };
+enum { CAIXA, TEXTO, IMAGEM, BOTAO, LISTA, TABELA, BARRA, OPCAO, ESCUDO };
+static const char *const TIPO[] = { "caixa", "texto", "imagem", "botao", "lista", "tabela", "barra", "opcao", "escudo" };
 enum { NUNCA, MENU, PARTIDA, INTERVALO, FIM, GOL, PAUSA, BOTAO_Q, SEMPRE, CARREGANDO };
 static const char *const QUANDO[] = { "nunca", "menu", "partida", "intervalo", "fim", "gol", "pausa", "botao", "sempre", "carregando" };
 enum { CORTA, ESMAECE, ESQUERDA, DIREITA, CIMA, BAIXO, CRESCE };
@@ -67,6 +67,7 @@ static int ajuste(const char *n, size_t t, int *v) {            /* valor atual d
 static int numero(const char *n, size_t t, int *v) {
 #define E(s) (t == sizeof s - 1 && !memcmp(n, s, t))
     int *p, jogo = fds_partida();
+    if (t && *n >= '0' && *n <= '9') return *v = atoi(n), 1;
     if (t > 7 && !memcmp(n, "ajuste:", 7)) return ajuste(n + 7, t - 7, v);
     if (E("gols_a")) return *v = jogo ? r8(GOLS) : 0, 1;
     if (E("gols_b")) return *v = jogo ? r8(GOLS + 1) : 0, 1;
@@ -138,6 +139,11 @@ static const char *monta(const char *s, char *o, int cap) {
             size_t t = (size_t)(f - s - 1); int v; char c[24]; const char *h = s + 1;
             if (t == 6 && !memcmp(h, "time_a", 6)) n += nome_time(r8(TIMES), o + n, cap - n);
             else if (t == 6 && !memcmp(h, "time_b", 6)) n += nome_time(r8(TIMES + 1), o + n, cap - n);
+            else if ((t > 5 && !memcmp(h, "time:", 5)) || (t > 6 && (!memcmp(h, "sigla:", 6) || !memcmp(h, "forca:", 6)))) {   /* dados do time cujo número está na variável */
+                int k = *h == 't' ? 5 : 6; char d[64]; numero(h + k, t - (size_t)k, &v);
+                if (*h == 't') nome_time(v, d, sizeof d); else if (*h == 's') snprintf(d, sizeof d, "%s", fds_clube(v)->sigla); else snprintf(d, sizeof d, "%d", fds_clube(v)->forca);
+                for (int i = 0; d[i] && n < cap - 1; i++) o[n++] = d[i];
+            }
             else { numero(h, t, &v); snprintf(c, sizeof c, "%d", v); for (int i = 0; c[i] && n < cap - 1; i++) o[n++] = c[i]; }
             s = f + 1; continue;
         }
@@ -197,7 +203,7 @@ static void le_item(Item *i, const FdsSec *s) {
 static int focavel(const Item *i) { return (i->tipo == BOTAO || i->tipo == OPCAO || i->tipo == LISTA || i->tipo == TABELA) && !i->parado && vale(i->se); }
 static Tela *acha_tela(const char *id) { for (int i = 0; i < ntela; i++) if (!strcmp(tela[i].id, id)) return &tela[i]; return NULL; }
 
-static int segurei, passou;
+static int segurei, passou, refeito;
 static void solta_tudo(void) {
     for (int i = 0; i < ntela; i++) { for (int k = 0; k < tela[i].n; k++) free(tela[i].it[k].lin); free(tela[i].it); }
     free(tela); free(dup); tela = NULL; dup = NULL; ndup = 0; ntela = npilha = 0;
@@ -206,6 +212,7 @@ static void abre(Tela *t);
 static void carrega(void) {
     char volta[8][40]; int nv = 0, i = 0; size_t tot = 1; const FdsSec *s = fds_acha("telas", 0);
     for (int k = 0; k < npilha && nv < 8; k++) snprintf(volta[nv++], 40, "%s", pilha[k]->id);   /* editar no Studio não fecha a tela */
+    refeito = 1;
     solta_tudo();
     if (!s) return;
     som_anda = fds_num(s, "som_anda", 0x50D); som_ok = fds_num(s, "som_confirma", 0x504); som_volta = fds_num(s, "som_volta", 0x505);
@@ -239,6 +246,8 @@ static void carrega(void) {
 }
 
 /* ---- abrir e fechar ---- */
+static void faz(const char *a, Tela *de);
+static void olha(Tela *t) { if (t->foco >= 0 && t->it[t->foco].tipo == BOTAO && t->it[t->foco].muda) faz(t->it[t->foco].muda, t); }   /* o botão que ganhou o foco faz o "ao mudar" dele */
 static int sons[8], nsom;
 static void som(int n) { if (n > 0 && nsom < 8) sons[nsom++] = n; }
 static void abre(Tela *t) {
@@ -252,6 +261,7 @@ static void abre(Tela *t) {
     for (int i = 0; i < t->n; i++) t->it[i].aceso = 0;
     if (t->foco < 0 || !focavel(&t->it[t->foco])) { t->foco = -1; for (int i = 0; i < t->n && t->foco < 0; i++) if (focavel(&t->it[i])) t->foco = i; }
     fds_evento("tela", "\"id\":\"%s\",\"aberta\":1", t->id);
+    olha(t);
 }
 static void fecha(Tela *t) {
     if (!t || !t->aberta) return;
@@ -393,7 +403,7 @@ static void responde(void) {
         if (k >= 0 && k < n) { i->sel = k; som(som_anda); return; }
         if (n > 1 && vizinho(t, d) < 0) { i->sel = k < 0 ? n - 1 : 0; som(som_anda); return; }
     }
-    { int k = vizinho(t, d); if (k >= 0 && k != t->foco) { t->foco = k; som(som_anda); } }
+    { int k = vizinho(t, d); if (k >= 0 && k != t->foco) { t->foco = k; som(som_anda); olha(t); } }
 }
 
 /* ---- desenho ---- */
@@ -423,12 +433,18 @@ static float paragrafo(const Item *i, const char *txt, Cor cor, float y) {     /
     }
     return y;
 }
+static void escudo_(int time, float x, float y, float l) {      /* a imagem do clube, ou um escudo simples com as cores dele */
+    const FdsClube *c = fds_clube(time); int w = 1, h = 1; float e;
+    if (c->img >= 0 && tela_imagem_tam(c->img, &w, &h) && w && h) { e = l / (float)(w > h ? w : h); tela_img(c->img, x + (l - (float)w * e) / 2, y + (l - (float)h * e) / 2, (float)w * e, (float)h * e, 0xFFFFFFFFu, 0); return; }
+    tela_ret(x + l * .06f, y, l * .88f, l, c->cor1, c->cor1, l * .3f, l * .07f, c->cor2);
+    e = l * .3f; if (l >= 26) tela_texto(1, e, x + (l - tela_largura(1, e, c->sigla)) / 2, y + (l - e) / 2, c->cor2, c->sigla);
+}
 static void desenha_item(Item *i, int foco) {
     char b[600]; Cor cor, f1, f2, cb; float ty = i->y + (i->h - i->tam) / 2;
     i->aceso += ((foco ? 1.f : 0.f) - i->aceso) * .35f; if (fabsf(i->aceso - (float)foco) < .01f) i->aceso = (float)foco;
     cor = mistura(i->cor, i->fcor, i->aceso); f1 = mistura(i->fundo, i->ffundo, i->aceso); f2 = mistura(i->fundo2, i->ffundo2, i->aceso); cb = mistura(i->cborda, i->fborda, i->aceso);
     if (i->tipo == LISTA || i->tipo == TABELA) { f1 = i->fundo; f2 = i->fundo2; cb = i->cborda; }
-    if (i->tipo != IMAGEM) tela_ret(i->x, i->y, i->w, i->h, f1, f2, i->raio, i->borda, cb);
+    if (i->tipo != IMAGEM && i->tipo != ESCUDO) tela_ret(i->x, i->y, i->w, i->h, f1, f2, i->raio, i->borda, cb);
     switch (i->tipo) {
     case TEXTO: { float s = 0; monta(i->texto, b, sizeof b); if (i->vertical) s = (i->h - (paragrafo(i, b, 0, i->y) - i->y)) * (i->vertical == 1 ? .5f : 1); paragrafo(i, b, cor, i->y + s); break; }
     case BOTAO: linha_txt(i, monta(i->texto, b, sizeof b), i->x + 16, ty, i->w - 32, i->alinha, cor); break;
@@ -439,6 +455,7 @@ static void desenha_item(Item *i, int foco) {
         }
         tela_img(i->img, x, y, lw, lh, i->cor, i->raio);
         break; }
+    case ESCUDO: { const float l = i->w < i->h ? i->w : i->h; escudo_(valor_item(i), i->x + (i->w - l) / 2, i->y + (i->h - l) / 2, l); break; }
     case BARRA: {
         float p = i->max > i->min ? (float)(valor_item(i) - i->min) / (float)(i->max - i->min) : 0;
         p = p < 0 ? 0 : p > 1 ? 1 : p;
@@ -525,7 +542,7 @@ static void anda_botao(void) {           /* aperta por quem joga: ações "apert
     else if (ligado) { psx_mod_set_pad_transform(0, NULL); ligado = 0; }
 }
 static void quadro(void) {
-    static int menu, part, gols, leva;
+    static int menu, part, gols, leva, meio;
     int m, p, g, trava_ = 0;
     anda_botao();
     if (!ntela) { desenha(); return; }
@@ -534,9 +551,11 @@ static void quadro(void) {
     if (m && !menu) dispara(MENU);
     if (!m && menu) for (int i = 0; i < ntela; i++) if (tela[i].quando == MENU) fecha(&tela[i]);
     if (p && !part) { dispara(PARTIDA); }
+    else if (p && refeito) for (int i = 0; i < ntela; i++) if (tela[i].quando == PARTIDA && !tela[i].captura) abre(&tela[i]);   /* o placar volta depois de editar no Studio */
+    if (p) refeito = 0;
     if (!p && part && !fds_partida()) for (int i = 0; i < ntela; i++) if (tela[i].quando == PARTIDA && !tela[i].captura) fecha(&tela[i]);
-    if (p && g > gols) dispara(GOL);
-    menu = m; if (p || !fds_partida()) part = p; if (p) gols = g;
+    if (p && g > gols && r8(TEMPO) == meio) dispara(GOL);   /* na troca de lado o jogo soma o placar de novo */
+    menu = m; if (p || !fds_partida()) part = p; if (p) { gols = g; meio = r8(TEMPO); }
     for (int i = 0; i < ntela; i++) {
         Tela *t = &tela[i];
         if (t->quando == SEMPRE && !t->aberta) abre(t);

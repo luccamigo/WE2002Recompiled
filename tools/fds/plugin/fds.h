@@ -150,6 +150,8 @@ void fds_estadio_carrega(CPUState *cpu, int comeca);         /* imagens.c: o jog
 void fds_estadio_textura(int x, int y, int w, int h);        /* imagens.c: o jogo escreveu na memória de vídeo */
 const char *fds_nome_estadio(int original);     /* estadios.c: o do projeto que vai no lugar deste, ou NULL */
 const char *fds_nome_clube(int vaga);   /* clubes.c: nome no projeto, ou NULL */
+typedef struct { const char *sigla; uint32_t cor1, cor2; int forca, img; } FdsClube;   /* cores 0xRRGGBBAA; img de tela_imagem ou -1 */
+const FdsClube *fds_clube(int vaga);    /* o que as telas mostram do time; nunca NULL */
 void fds_audio_ouve(const char *tipo, const char *campos);
 void fds_audio_no_jogo(CPUState *cpu);
 void fds_no_jogo(CPUState *cpu);        /* uma vez por leitura de controle, com o jogo em ponto de chamar funções dele */
