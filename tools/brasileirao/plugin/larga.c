@@ -7,6 +7,7 @@
  * A mudança é no próprio pacote e é idempotente: a coordenada nova já não encosta na borda antiga. */
 #include "mod_plugins.h"
 #include "cpu_state.h"
+#include "func_override.h"
 #include "gpu.h"
 #include "pgxp.h"
 #include "pgxp_session.h"
@@ -20,6 +21,10 @@
 #define CLEAR_IMAGE 0x8003913Cu
 #define DRAW_SYNC 0x80038FB8u
 #define LARGURA_CAMPO 0x80061CE8u
+#define BONECOS 0x80010AA4u
+#define JOGADORES 0x80075928u
+#define CORTE_DISTANCIA 0x8007B8B4u
+#define BORDA_BONECO 365                /* metade da tela larga (341) e meio corpo */
 #define ARENA 2048u                     /* cópias da chuva (256) e da chapa de metal (o resto) */
 #define FOLGA 2                         /* sobra além da borda nova */
 
@@ -216,10 +221,25 @@ static void diario(uint32_t ot, uint32_t quem) {
     fclose(f);
 }
 
+/* Mais bonecos = mais pacotes, e a área deles tem fim (depois dela vem o estádio ou código do replay). Cada tipo de
+ * cena tem dois começos, um por quadro; se o último quadro passou de 92%, por dois segundos vale o corte antigo. */
+static const uint32_t PACOTES[8][2] = {
+    {0x80153800u, 0x80162000u}, {0x8013B000u, 0x8014E800u}, {0x8011D400u, 0x8013DC00u}, {0x8012D400u, 0x80145C00u},
+    {0x8011C000u, 0x8013F000u}, {0x8013DC00u, 0x80150000u}, {0x8013B000u, 0x8014BA00u}, {0x8013B000u, 0x80142B00u}};
+static int apertado;
+
+static void mede_pacotes(void) {
+    const uint32_t *b = PACOTES[psx_mod_read_byte(0x1F8000ACu) & 7], fim = psx_mod_read_word(0x8007578Cu), cabe = b[1] - b[0];
+    uint32_t usado = fim - (fim > b[1] ? b[1] : b[0]);
+    if (apertado) apertado--;
+    if (fim > b[0] && usado > cabe / 100 * 92) apertado = 60;
+}
+
 static int lista(struct CPUState *cpu) {
     if (!larga) return 0;
     diario(cpu->gpr[4], cpu->gpr[31]);
     ajusta(cpu->gpr[4]);
+    mede_pacotes();
     return 0;
 }
 
@@ -229,6 +249,31 @@ static int campo(struct CPUState *cpu) {
     (void)cpu;
     if (larga) { uint32_t w = psx_mod_read_half(LARGURA_CAMPO); if (w && w <= 522) psx_mod_write_half(LARGURA_CAMPO, (uint16_t)((w * 4 + 2) / 3)); }
     return 0;
+}
+
+/* Quem aparece: a cada quadro o jogo projeta os 23 bonecos e esconde quem sai da tela antiga (x de -272 a 264).
+ * Durante a partida há ainda um corte mais grosso, pela distância até o alvo da câmera, também na medida antiga.
+ * Aqui o corte grosso fica desligado; quem o jogo escondeu mas cai na tela larga ganha a marca "nunca esconder"
+ * e a conta roda de novo, para o jogo mesmo escolher o modelo (perto ou longe) e o nível de detalhe. */
+static int bonecos(struct CPUState *cpu) {
+    uint32_t volta = 0, corte;
+    if (!larga || apertado) return 0;
+    corte = psx_mod_read_word(CORTE_DISTANCIA);
+    psx_mod_write_word(CORTE_DISTANCIA, 0);
+    func_override_call_original(cpu);
+    for (uint32_t i = 1; i < 24; i++) {
+        uint32_t j = JOGADORES + i * 0x38C;
+        int x = (int16_t)psx_mod_read_half(j + 0x14), y = (int16_t)psx_mod_read_half(j + 0x16);
+        if (!psx_mod_read_byte(j + 1) || psx_mod_read_byte(j) || psx_mod_read_byte(j + 0x338) != 1) continue;
+        if (x < -BORDA_BONECO || x > BORDA_BONECO || y < -152 || y > 104) continue;
+        psx_mod_write_byte(j, 1); volta |= 1u << i;
+    }
+    if (volta) {
+        func_override_call_original(cpu);
+        for (uint32_t i = 1; i < 24; i++) if (volta >> i & 1) psx_mod_write_byte(JOGADORES + i * 0x38C, 0);
+    }
+    psx_mod_write_word(CORTE_DISTANCIA, corte);
+    return 1;
 }
 
 /* DRAWENV: recorte {x, y, w, h} e origem {x, y}. Alvo que não tem a largura da tela é textura: não mexe. */
@@ -258,7 +303,7 @@ static int limpa_area(struct CPUState *cpu) {
 void larga_ativa(void) {
     char v[16]; const char *w = getenv("WE_TELA_LARGA");
     larga = w ? *w == '1' : psx_mod_current_option_value("tela", v, sizeof v) && !strcmp(v, "larga");
-    dir = 0; arena = 0;
+    dir = 0; arena = 0; apertado = 0;
     if (larga) {
         arena = psx_mod_alloc_gpu_dma_memory(ARENA, 256);
         psx_mod_set_fixed_display_aspect(16, 9);
@@ -280,4 +325,5 @@ PSX_MOD_CONSTRUCTOR(brasileirao_larga) {
     psx_mod_register_function_override(PLUGIN ":campo2", 0x800155E8u, campo, NULL, 0, 0);
     psx_mod_register_function_override(PLUGIN ":campo3", 0x80015AB8u, campo, NULL, 0, 0);
     psx_mod_register_function_override(PLUGIN ":campo4", 0x8001733Cu, campo, NULL, 0, 0);
+    psx_mod_register_function_override(PLUGIN ":bonecos", BONECOS, bonecos, NULL, 0, 0);
 }
