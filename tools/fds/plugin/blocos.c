@@ -71,11 +71,13 @@ static void corpo(uint32_t f) {
         }
     }
 }
+void fds_corpo(uint32_t f) { corpo(f); }
+int fds_ficha_viva(uint32_t f) { uint32_t l = psx_mod_read_word(f + 0x38); return r8(f + 1) && l >= MODELO && l < ANIME; }
 static void refaz_fichas(void) {
     if (!fds_partida()) return;
     for (int i = 0; i < FICHAS; i++) {
-        uint32_t f = fds_jog(i), l = psx_mod_read_word(f + 0x38), a; int n, q;
-        if (!r8(f + 1) || l < MODELO || l >= ANIME) continue;
+        uint32_t f = fds_jog(i), l, a; int n, q;
+        if (!fds_ficha_viva(f)) continue;
         corpo(f);
         a = r16(f + J_ANIM) & 0xFF;
         if (!(n = fds_anim_quadros((int)a))) { a = 2; w16(f + J_ANIM, 2); n = fds_anim_quadros(2); }

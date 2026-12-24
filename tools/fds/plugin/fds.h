@@ -113,12 +113,15 @@ typedef struct {
     void (*zera)(void);                 /* jogo reiniciado */
     int (*comando)(const char *arg, char *resp, int cap);      /* pedido do Studio; 0 = não é dele */
 } FdsModulo;
-extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens, fds_blocos, fds_dribles, fds_cameras, fds_menus, fds_audio, fds_carreira, fds_estadios, fds_movimento, fds_clubes;
+extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens, fds_blocos, fds_rostos, fds_dribles, fds_cameras, fds_menus, fds_audio, fds_carreira, fds_estadios, fds_movimento, fds_clubes;
 
 /* ---- animações (blocos.c) ---- 0 a 203 do jogo; 204 em diante, as novas do projeto */
 uint32_t fds_anim(int id);              /* lista de quadros, ou 0 se não existe */
 int fds_anim_quadros(int id);
 int fds_bola_rola(void);
+int fds_ficha_viva(uint32_t ficha);      /* a ficha tem um corpo montado */
+void fds_corpo(uint32_t ficha);          /* refaz as peças da ficha com as do jogo e as de blocos.bin */
+void fds_manda(int x, int y, int w, int h, const uint16_t *p);           /* imagens.c: escreve na memória de vídeo */
 void fds_joga(int time_a, int time_b, int cpu);   /* do menu principal até a partida, sozinho */
 int fds_pilotando(void);
 int fds_no_menu(void);                  /* no menu principal, com a lista aberta */

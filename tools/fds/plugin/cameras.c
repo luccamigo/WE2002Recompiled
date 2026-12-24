@@ -26,6 +26,7 @@ enum { MAX_CAM = 24 };
 static Camera cam[MAX_CAM]; static int ncam, atual;         /* atual: 0 = a do jogo, n = cam[n - 1] */
 static int botao = 0x100;
 static struct { double o[3], a[3], base; int ha, quadro; } est;
+static int escolhido;                   /* ficha que o comando "segue" pôs no lugar do jogador com a bola; 0 = ninguém */
 static int gira, lente, cru[4], girado[4], preso_em[4];                  /* gira: oitavos de volta entre a vista e a lateral do jogo */
 
 static int nome_em(const char *v, const char *lista) {      /* posição da palavra na lista "a b c" */
@@ -66,6 +67,7 @@ static void usa(int n) {
 
 static uint32_t seguido(void) {         /* quem a câmera "jogador" acompanha */
     int d = r8(DONO);
+    if (escolhido) return fds_jog(escolhido);
     for (int i = 1; i < 23; i++) if (r8(fds_jog(i) + J_CTRL) == 0 && !r8(fds_jog(i) + 0x334)) return fds_jog(i);
     if (!d) d = r8(0x8007B843u);        /* o último que tocou */
     return d > 0 && d < 23 ? fds_jog(d) : fds_jog(0);
@@ -147,6 +149,11 @@ static int comando(const char *a, char *r, int cap) {
             r32(0x1F800000u), r32(0x1F800004u), r32(0x1F800008u), r32(0x1F80000Cu), r32(0x1F800010u), r32(0x1F800014u), r32(LENTE));
         for (int i = 0; i < ncam && n < cap - 40; i++) n += snprintf(r + n, cap - n, "%s\"%s\"", i ? "," : "", cam[i].id);
         return n + snprintf(r + n, cap - n, "]}");
+    }
+    if (!strncmp(a, "segue ", 6)) {
+        int v = -1; fds_lista(a + 6, &v, 1);
+        if (v < 0 || v > 22) return snprintf(r, cap, "{\"erro\":\"nao existe\"}");
+        escolhido = v; est.ha = 0; return snprintf(r, cap, "{\"segue\":%d}", v);
     }
     if (!strncmp(a, "camera ", 7)) {
         int v = -1; fds_lista(a + 7, &v, 1);

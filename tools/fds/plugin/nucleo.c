@@ -16,7 +16,7 @@
 FdsSec *fds_sec; int fds_nsec;
 int fds_ligado;
 
-static const FdsModulo *const modulos[] = { &fds_gameplay, &fds_remendos, &fds_imagens, &fds_blocos, &fds_dribles, &fds_cameras, &fds_menus, &fds_audio, &fds_carreira, &fds_estadios, &fds_movimento, &fds_clubes };
+static const FdsModulo *const modulos[] = { &fds_gameplay, &fds_remendos, &fds_imagens, &fds_blocos, &fds_rostos, &fds_dribles, &fds_cameras, &fds_menus, &fds_audio, &fds_carreira, &fds_estadios, &fds_movimento, &fds_clubes };
 /* O Studio procura esta linha no executável para saber o que esta cópia do jogo entende. Os nomes são os dos módulos dele. */
 static const char entende[] = "br.fds.modulos=database,textures,gameplay,menus,audio,career,dribbles,animations,stadiums,cameras;";
 #define NMOD ((int)(sizeof modulos / sizeof *modulos))

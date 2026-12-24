@@ -32,6 +32,7 @@ static void manda(int x, int y, int w, int h, const uint16_t *p) {
     for (i = 0; i + 1 < n; i += 2) gpu_write_gp0(p[i] | (uint32_t)p[i + 1] << 16);
     if (n & 1) gpu_write_gp0(p[n - 1]);
 }
+void fds_manda(int x, int y, int w, int h, const uint16_t *p) { manda(x, y, w, h, p); }
 static void busca(int x, int y, int w, int h, uint16_t *p) {
     const uint16_t *v = gpu_get_vram();
     for (int j = 0; j < h; j++) memcpy(p + j * w, v + (y + j) * 1024 + x, (size_t)w * 2);
