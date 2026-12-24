@@ -66,6 +66,7 @@ psxrecomp_add_game_runtime(psx-runtime
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/cameras.c"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/tela.c"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/menus.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/audio.c"
 )
 
 # MSVC: enable C11 atomics for the runtime sources that include <stdatomic.h>

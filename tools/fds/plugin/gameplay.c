@@ -201,9 +201,9 @@ static int relogio(CPUState *cpu) {
 static int julgando;
 static int falta(CPUState *cpu) {       /* (quem deu o carrinho, quem sofreu) → 1 = falta marcada */
     uint32_t a = cpu->gpr[4], b = cpu->gpr[5];
-    if (v[FALTAS] == 100 && v[CARTOES] == 100) return 0;
+    if (!fds_ligado) return 0;
     if (v[FALTAS] < 100 && fds_sorte(100) >= v[FALTAS]) { w8(b + 0x335, 8); w16(a + 0x364, 1); cpu->gpr[2] = 0; return 1; }
-    julgando = 1;
+    julgando = v[FALTAS] != 100 || v[CARTOES] != 100;
     func_override_call_original(cpu);
     julgando = 0;
     if (cpu->gpr[2]) fds_evento("falta", "\"jogador\":%d,\"sofreu\":%d,\"cartao\":%d", r8(a + J_ID), r8(b + J_ID), r8(0x8007B89Cu));

@@ -339,14 +339,9 @@ int fds_menus_controle(int c, uint32_t h) {
     w16(h, v & ~preso[c]); w16(h + 4, r16(h + 4) & ~preso[c]);
     return 1;
 }
-int fds_menus_quer(void) { return ntela > 0; }
 static void dispara(int q);
-static int apito;                                               /* um tempo terminou: falta saber se a partida também */
+void fds_menus_apito(int fim) { dispara(fim ? FIM : INTERVALO); }
 void fds_menus_sons(CPUState *cpu) {
-    if (apito) {                                                /* prorrogação, gol de ouro e pênaltis: quem sabe é o jogo */
-        int t = r8(TEMPO); apito = 0;
-        dispara(t == 0 || (t < 3 && !(psx_mod_call_guest(cpu, t == 1 ? 0x80108C24u : 0x80108DACu, cpu->gpr[31], 0, 0, 0, 0) & 255)) ? INTERVALO : FIM);
-    }
     while (nsom) psx_mod_call_guest(cpu, 0x80037000u, cpu->gpr[31], (uint32_t)sons[--nsom], 0, 0, 0); }
 
 static int vizinho(const Tela *t, int d) {                      /* 0 cima, 1 direita, 2 baixo, 3 esquerda */
@@ -516,9 +511,8 @@ static void desenha(void) {
 /* ---- quando abrir ---- */
 static void dispara(int q) { for (int i = 0; i < ntela; i++) if (tela[i].quando == q) abre(&tela[i]); }
 static int aperta(const PSXModPadFrame *e, PSXModPadOutput *s) { (void)e; if (aperta_n < 1 || aperta_b < 0) return 0; s->buttons &= (uint16_t)~(1u << aperta_b); return 1; }
-#define PARADA 0x1F8000AFu
 static void quadro(void) {
-    static int menu, part, acabou, gols, ligado, leva; static const PSXModPadTransform pt = { sizeof pt, 0xF, PSX_MOD_PAD_DUALSHOCK, aperta };
+    static int menu, part, gols, ligado, leva; static const PSXModPadTransform pt = { sizeof pt, 0xF, PSX_MOD_PAD_DUALSHOCK, aperta };
     int m, p, g, trava_ = 0;
     if (!ntela) return;
     m = fds_no_menu() && !fds_pilotando(); p = fds_partida() && r8(FASE) == 6 && r32(RELOGIO) > 0; g = p ? r8(GOLS) + r8(GOLS + 1) : 0;
@@ -527,7 +521,6 @@ static void quadro(void) {
     if (!m && menu) for (int i = 0; i < ntela; i++) if (tela[i].quando == MENU) fecha(&tela[i]);
     if (p && !part) { dispara(PARTIDA); }
     if (!p && part && !fds_partida()) for (int i = 0; i < ntela; i++) if (tela[i].quando == PARTIDA && !tela[i].captura) fecha(&tela[i]);
-    { int a = fds_partida() && r8(FASE) == 6 && r8(SUBFASE) == 10 && (r32(RELOGIO) <= 0 || (r8(TEMPO) > 1 && r8(0x8007BA91u) & 2 && r8(GOLS) != r8(GOLS + 1))); if (a && !acabou) apito = 1; acabou = a; }
     if (p && g > gols) dispara(GOL);
     menu = m; if (p || !fds_partida()) part = p; if (p) gols = g;
     for (int i = 0; i < ntela; i++) {
@@ -565,7 +558,7 @@ static int menu_pausa(CPUState *cpu) {  /* menu de pausa do jogo: some enquanto 
     return segurei;
 }
 
-static void zera(void) { for (int i = 0; i < ntela; i++) tela[i].aberta = 0; npilha = 0; segurei = passou = segue = apito = 0; nsom = 0; memset(cru, 0, sizeof cru); memset(preso, 0, sizeof preso); if (ntela) tela_liga(); }
+static void zera(void) { for (int i = 0; i < ntela; i++) tela[i].aberta = 0; npilha = 0; segurei = passou = segue = 0; nsom = 0; memset(cru, 0, sizeof cru); memset(preso, 0, sizeof preso); if (ntela) tela_liga(); }
 
 static int comando(const char *a, char *r, int cap) {
     if (!strcmp(a, "telas")) {

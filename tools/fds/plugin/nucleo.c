@@ -16,7 +16,7 @@
 FdsSec *fds_sec; int fds_nsec;
 int fds_ligado;
 
-static const FdsModulo *const modulos[] = { &fds_gameplay, &fds_remendos, &fds_imagens, &fds_blocos, &fds_dribles, &fds_cameras, &fds_menus };
+static const FdsModulo *const modulos[] = { &fds_gameplay, &fds_remendos, &fds_imagens, &fds_blocos, &fds_dribles, &fds_cameras, &fds_menus, &fds_audio };
 #define NMOD ((int)(sizeof modulos / sizeof *modulos))
 
 static char *texto;                     /* projeto.fds inteiro; as seções apontam para dentro dele */
@@ -142,8 +142,9 @@ static void escreve_evento(const char *tipo, const char *extra) {
 }
 void fds_evento(const char *tipo, const char *fmt, ...) {
     char b[600] = ""; va_list a;
-    if (!eventos) return;
+    if (!fds_ligado) return;
     if (fmt) { va_start(a, fmt); vsnprintf(b, sizeof b, fmt, a); va_end(a); }
+    fds_audio_ouve(tipo, b);
     escreve_evento(tipo, b);
 }
 void fds_erro(const char *fmt, ...) {
@@ -267,8 +268,18 @@ int fds_bola_rola(void) {               /* 1 = rolando; senão aperta por quem e
 int fds_pilotando(void) { return piloto == 1; }
 void fds_joga(int a, int b, int cpu) { time_a = a; time_b = b; cpu_x_cpu = cpu; piloto = 1; piloto_ate = quadro + 60 * 90; }
 
+static int apito;                       /* um tempo terminou: falta saber se a partida também */
+void fds_no_jogo(CPUState *cpu) {
+    if (apito) {                        /* prorrogação, gol de ouro e pênaltis: quem sabe é o jogo */
+        int t = r8(TEMPO), fim; apito = 0;
+        fim = t && (t >= 3 || (psx_mod_call_guest(cpu, t == 1 ? 0x80108C24u : 0x80108DACu, cpu->gpr[31], 0, 0, 0, 0) & 255));
+        fds_evento(fim ? "apito_final" : "intervalo", NULL); fds_menus_apito(fim);
+    }
+    fds_menus_sons(cpu); fds_audio_no_jogo(cpu);
+}
+
 static void observa(void) {             /* transforma mudanças de estado em eventos */
-    static int antes, sub, gols[2], tempo, rel;
+    static int antes, sub, gols[2], tempo, acabou;
     int p = fds_partida() && (antes || r32(RELOGIO) > 0) && r8(FASE);     /* o relógio também fica em 0 no intervalo */
     if (p != antes) {
         if (p) { gols[0] = r8(GOLS); gols[1] = r8(GOLS + 1); tempo = r8(TEMPO); sub = -1;
@@ -276,11 +287,16 @@ static void observa(void) {             /* transforma mudanças de estado em eve
         else fds_evento("fim", "\"final\":[%d,%d]", gols[0], gols[1]);
         antes = p;
     }
+    { int a = fds_partida() && r8(FASE) == 6 && r8(SUBFASE) == 10 && (r32(RELOGIO) <= 0 || (r8(TEMPO) > 1 && r8(0x8007BA91u) & 2 && r8(GOLS) != r8(GOLS + 1))); if (a && !acabou) apito = 1; acabou = a; }
     if (!p) return;
-    for (int i = 0; i < 2; i++) { int g = r8(GOLS + i); if (g != gols[i]) { gols[i] = g; if (g) fds_evento("gol", "\"lado\":%d", i); } }
+    for (int i = 0; i < 2; i++) { int g = r8(GOLS + i); if (g != gols[i]) { gols[i] = g; if (g) fds_evento("gol", "\"lado\":%d,\"contra\":%d", i, r8(0x8007B839u) == 1); } }
     if (r8(TEMPO) != tempo) { tempo = r8(TEMPO); fds_evento("tempo", NULL); }
-    if (r8(SUBFASE) != sub) { sub = r8(SUBFASE); fds_evento("lance", "\"subfase\":%d", sub); }
-    rel = r32(RELOGIO); (void)rel;
+    if (r8(SUBFASE) != sub) {
+        static const char *const nome[16] = { [3] = "lateral", [4] = "escanteio", [9] = "tiro_de_meta", [12] = "impedimento" };
+        int de = sub; sub = r8(SUBFASE); fds_evento("lance", "\"subfase\":%d", sub);
+        if (sub == 1 && de == 0) fds_evento("saida", NULL);
+        else if (sub < 16 && nome[sub]) fds_evento(nome[sub], "\"jogador\":%d", r8(0x8007B844u));
+    }
 }
 
 uint32_t fds_quadro(void) { return quadro; }

@@ -30,6 +30,7 @@
 #define JOG_TAM  0x38Cu
 #define DONO     0x1F8000AEu            /* número do jogador com a bola (0 = ninguém) */
 #define QUADRO   0x1F800040u
+#define PARADA   0x1F8000AFu            /* 1 = partida pausada */
 #define ATRIB    0x8007DF60u            /* 12 bytes por jogador, 0x120 por time */
 
 /* campos da ficha */
@@ -89,7 +90,7 @@ typedef struct {
     void (*zera)(void);                 /* jogo reiniciado */
     int (*comando)(const char *arg, char *resp, int cap);      /* pedido do Studio; 0 = não é dele */
 } FdsModulo;
-extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens, fds_blocos, fds_dribles, fds_cameras, fds_menus;
+extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens, fds_blocos, fds_dribles, fds_cameras, fds_menus, fds_audio;
 
 /* ---- animações (blocos.c) ---- 0 a 203 do jogo; 204 em diante, as novas do projeto */
 uint32_t fds_anim(int id);              /* lista de quadros, ou 0 se não existe */
@@ -102,9 +103,12 @@ uint32_t fds_quadro(void);               /* quadros desde que o jogo abriu */
 int fds_camera_giro(void);              /* cameras.c: quanto a vista está girada, em 1/256 de volta */
 int fds_dribla(CPUState *cpu, uint32_t ficha);   /* dribles.c: 1 = o passo deste jogador já foi feito */
 
-int fds_menus_quer(void);               /* menus.c: as três servem à leitura do controle, em cameras.c */
 int fds_menus_controle(int c, uint32_t ficha);
 void fds_menus_sons(CPUState *cpu);
+void fds_menus_apito(int fim);          /* acabou um tempo (0) ou a partida (1) */
+void fds_audio_ouve(const char *tipo, const char *campos);
+void fds_audio_no_jogo(CPUState *cpu);
+void fds_no_jogo(CPUState *cpu);        /* uma vez por leitura de controle, com o jogo em ponto de chamar funções dele */
 
 /* função do jogo trocada; w = 4 primeiras instruções, para nunca agir sobre outro código no mesmo lugar */
 #define FDS_TROCA(rotulo, end, fn, ...) do { static const uint32_t w_[] = { __VA_ARGS__ }; \
