@@ -16,13 +16,13 @@
 FdsSec *fds_sec; int fds_nsec;
 int fds_ligado;
 
-static const FdsModulo *const modulos[] = { &fds_gameplay, &fds_remendos, &fds_imagens, &fds_blocos, &fds_dribles, &fds_cameras };
+static const FdsModulo *const modulos[] = { &fds_gameplay, &fds_remendos, &fds_imagens, &fds_blocos, &fds_dribles, &fds_cameras, &fds_menus };
 #define NMOD ((int)(sizeof modulos / sizeof *modulos))
 
 static char *texto;                     /* projeto.fds inteiro; as seções apontam para dentro dele */
 static uint32_t quadro;
 static FILE *eventos;
-static int cpu_x_cpu;
+static int cpu_x_cpu; static uint32_t piloto_ate;
 static int piloto, time_a, time_b, levou;   /* ver "piloto" */
 
 /* ---- arquivos ---- */
@@ -232,10 +232,12 @@ static void solta_controles(void) {
 
 /* ---- piloto ---- leva do início do jogo até a partida apertando os botões que confirmam cada tela.
  * [teste] partida = 1, time_a, time_b (números do jogo; -1 = o que a tela oferecer), tempo_a/b... */
+int fds_no_menu(void) { return r8(FASE) == 4 && r32(0x801026A0u) == (int32_t)0x80102678u && r32(0x800F1924u) == 0xC; }
 static int pilota(const PSXModPadFrame *e, PSXModPadOutput *s) {
     int f = quadro % 50;                /* botões: 0 = apertado */
     (void)e;
     if (!piloto) return 0;
+    if (piloto == 1 && fds_no_menu() && r8(0x800F1A80u)) { if (quadro % 16 < 4) s->buttons &= ~(1u << 4); return 1; }   /* volta para "Partida" */
     if (f < 4) s->buttons &= ~(1u << 13);
     else if (piloto == 1 && f >= 25 && f < 29) s->buttons &= ~(1u << 3);
     return 1;
@@ -244,6 +246,7 @@ static void anda_piloto(void) {
     static const PSXModPadTransform t = { sizeof t, 0xF, PSX_MOD_PAD_DUALSHOCK, pilota };
     static int ligado;
     if (piloto == 2 && (!fds_partida() || r8(SUBFASE) == 1)) piloto = 0;      /* 2 = só dar a saída ou a cobrança, sem Start */
+    if (piloto == 1 && piloto_ate && quadro > piloto_ate) { piloto = 0; fds_erro("nao cheguei na partida: o jogo ficou parado em outra tela"); }
     if (piloto != ligado) { psx_mod_set_pad_transform(0, piloto ? &t : NULL); ligado = piloto; }
     if (piloto != 1) return;
     if (fds_partida() && r8(FASE) == 6 && r32(RELOGIO) > 0) { piloto = 0; fds_evento("piloto", "\"chegou\":1"); return; }
@@ -261,9 +264,12 @@ int fds_bola_rola(void) {               /* 1 = rolando; senão aperta por quem e
     return 0;
 }
 
+int fds_pilotando(void) { return piloto == 1; }
+void fds_joga(int a, int b, int cpu) { time_a = a; time_b = b; cpu_x_cpu = cpu; piloto = 1; piloto_ate = quadro + 60 * 90; }
+
 static void observa(void) {             /* transforma mudanças de estado em eventos */
     static int antes, sub, gols[2], tempo, rel;
-    int p = fds_partida() && r32(RELOGIO) > 0 && r8(FASE);
+    int p = fds_partida() && (antes || r32(RELOGIO) > 0) && r8(FASE);     /* o relógio também fica em 0 no intervalo */
     if (p != antes) {
         if (p) { gols[0] = r8(GOLS); gols[1] = r8(GOLS + 1); tempo = r8(TEMPO); sub = -1;
                  fds_evento("partida", "\"modo\":%d,\"times\":[%d,%d]", r8(MODO), r8(TIMES), r8(TIMES + 1)); }

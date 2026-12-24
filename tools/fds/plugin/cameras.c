@@ -121,11 +121,14 @@ static int roda(int nib, int oitavos) {
 }
 static int controle(CPUState *cpu) {    /* leitura de um controle: (porta, dados, número) */
     int c = cpu->gpr[6] & 0xff; uint32_t h = 0x8007583Cu + 8u * c, p = h + 4; int v, a, g;
-    if (c > 3 || !ncam) return 0;
+    if (c > 3 || !(ncam || fds_menus_quer())) return 0;
     if (!r8(cpu->gpr[5]) && r8(cpu->gpr[5] + 1) == 0x80) return 0;     /* multitap: o jogo chama de novo para cada controle */
     if (cru[c] != girado[c] && (uint16_t)r16(h) == girado[c]) w16(h, cru[c]);
     func_override_call_original(cpu);
-    v = (uint16_t)r16(h); a = (uint16_t)r16(p);
+    v = (uint16_t)r16(h);
+    fds_menus_sons(cpu);
+    if (fds_menus_controle(c, h)) { cru[c] = v; girado[c] = (uint16_t)r16(h); return 1; }
+    a = (uint16_t)r16(p);
     if (botao && (a & botao) && c == 0 && fds_partida() && r8(SUBFASE) <= 1) { usa((atual + 1) % (ncam + 1)); a &= ~botao; w16(p, a); }
     /* enquanto a mão não muda, vale o giro de quando ela apertou: a câmera vira atrás do jogador e ele segue reto */
     if (!(v >> 12) || v >> 12 != cru[c] >> 12) preso_em[c] = gira;

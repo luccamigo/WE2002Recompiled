@@ -225,7 +225,9 @@ static void anota(uint32_t s, const uint8_t *txt, int n, uint32_t h, const char 
 static int desenha(uint32_t s, uint32_t ot) {
     static uint8_t txt[MAX_TXT];
     static Linha l[40];
-    const uint32_t p = psx_mod_read_word(s + 8);
+    uint32_t p = psx_mod_read_word(s + 8);
+    /* "Jogar mais uma partida" depois do jogo: a segunda linha aponta para a mesma frase e só muda o lugar das letras já prontas */
+    if (p == psx_mod_read_word(0x80055620u) && psx_mod_read_byte(s + 12) == FONTE_LIVRE && psx_mod_read_byte(s + 16) == 0x20) p = psx_mod_read_word(0x80055624u);
     if (!arena || p < 0x80000000u || p >= 0x80200000u) return 0;
     int n = 0, linhas = 1;
     uint32_t h = 2166136261u;

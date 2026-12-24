@@ -89,15 +89,22 @@ typedef struct {
     void (*zera)(void);                 /* jogo reiniciado */
     int (*comando)(const char *arg, char *resp, int cap);      /* pedido do Studio; 0 = não é dele */
 } FdsModulo;
-extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens, fds_blocos, fds_dribles, fds_cameras;
+extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens, fds_blocos, fds_dribles, fds_cameras, fds_menus;
 
 /* ---- animações (blocos.c) ---- 0 a 203 do jogo; 204 em diante, as novas do projeto */
 uint32_t fds_anim(int id);              /* lista de quadros, ou 0 se não existe */
 int fds_anim_quadros(int id);
 int fds_bola_rola(void);
+void fds_joga(int time_a, int time_b, int cpu);   /* do menu principal até a partida, sozinho */
+int fds_pilotando(void);
+int fds_no_menu(void);                  /* no menu principal, com a lista aberta */
 uint32_t fds_quadro(void);               /* quadros desde que o jogo abriu */
 int fds_camera_giro(void);              /* cameras.c: quanto a vista está girada, em 1/256 de volta */
 int fds_dribla(CPUState *cpu, uint32_t ficha);   /* dribles.c: 1 = o passo deste jogador já foi feito */
+
+int fds_menus_quer(void);               /* menus.c: as três servem à leitura do controle, em cameras.c */
+int fds_menus_controle(int c, uint32_t ficha);
+void fds_menus_sons(CPUState *cpu);
 
 /* função do jogo trocada; w = 4 primeiras instruções, para nunca agir sobre outro código no mesmo lugar */
 #define FDS_TROCA(rotulo, end, fn, ...) do { static const uint32_t w_[] = { __VA_ARGS__ }; \
