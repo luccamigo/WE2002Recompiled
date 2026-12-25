@@ -152,8 +152,8 @@ void fds_efeito_toque(uint32_t p, int a, int passe, int chuta, int *dir, int *f)
         *dir = (*dir + arredonda(gauss() * n * .09)) & 255; *f = (int)(*f * (1 + lim(gauss(), -2, 2) * n * .0025));
         return;
     }
-    if (j[id].acao == a && j[id].nota) *dir = (*dir + arredonda(gauss() * erro_de(j[id].nota, passe ? 13 : 8))) & 255;
-    if (passe) *f = (int)(*f * (1 + lim(gauss(), -2, 2) * (.01 + erro_de(vale(N_DOSAGEM, hoje(p, N_DOSAGEM)), .24))));
+    if (j[id].acao == a && j[id].nota) *dir = (*dir + arredonda(gauss() * (erro_de(j[id].nota, passe ? 13 : 8) + (a == 5 ? lim((62 - j[id].nota) / 32, 0, 1.3) * 13 : 0)))) & 255;     /* no passe curto o companheiro está perto: sem o segundo termo o erro quase não aparecia */
+    if (passe) *f = (int)(*f * (1 + lim(gauss(), -2, 2) * (.01 + erro_de(vale(N_DOSAGEM, hoje(p, N_DOSAGEM)), .32))));
     else if (chuta && (a == 4 || primeira(a))) { chute.ate = fds_quadro() + 25; chute.visto = 1u << id; chute.quem = id; chute.forca = *f; }
 }
 int fds_efeito_cruzamento(void) { return cruz && !r8(DONO); }
