@@ -16,7 +16,7 @@
 FdsSec *fds_sec; int fds_nsec;
 int fds_ligado;
 
-static const FdsModulo *const modulos[] = { &fds_gameplay, &fds_remendos, &fds_imagens, &fds_blocos, &fds_rostos, &fds_dribles, &fds_cameras, &fds_menus, &fds_audio, &fds_carreira, &fds_estadios, &fds_movimento, &fds_clubes, &fds_atributos, &fds_efeitos, &fds_frente };
+static const FdsModulo *const modulos[] = { &fds_gameplay, &fds_remendos, &fds_imagens, &fds_blocos, &fds_rostos, &fds_dribles, &fds_cameras, &fds_menus, &fds_audio, &fds_carreira, &fds_estadios, &fds_movimento, &fds_clubes, &fds_atributos, &fds_efeitos, &fds_frente, &fds_comandos };
 /* O Studio procura esta linha no executável para saber o que esta cópia do jogo entende. Os nomes são os dos módulos dele. */
 static const char entende[] = "br.fds.modulos=database,textures,gameplay,menus,audio,career,dribbles,animations,stadiums,cameras;";
 #define NMOD ((int)(sizeof modulos / sizeof *modulos))
@@ -294,6 +294,7 @@ int fds_bola_rola(void) {               /* 1 = rolando; senão aperta por quem e
 }
 
 int fds_pilotando(void) { return piloto == 1; }
+int fds_piloto_no_controle(void) { return piloto != 0; }
 void fds_joga(int a, int b, int cpu) { time_a = a; time_b = b; cpu_x_cpu = cpu; piloto = 1; piloto_ate = quadro + 60 * 90; }
 
 static uint8_t contra[2][32];           /* gol contra, por lado e ordem: o jogo só guarda o do último */

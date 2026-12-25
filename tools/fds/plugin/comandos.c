@@ -1,0 +1,226 @@
+/* Comandos: [comandos] padrao = fifa troca os botões da partida e acrescenta quatro lances que o jogo não tem:
+ * proteger a bola e cercar (L2), dar o bote (O sem a bola) e a cavadinha (L1 + O; a conta está em gameplay.c, com o colocado, R1 + O).
+ * Sem a seção, nada muda. As setas saem do direcional durante o jogo: com L2 elas chamam as táticas.
+ * Proteger, cercar e bote são passos próprios, como os dribles: enquanto valem, a rotina do jogador não roda. */
+#include "fds.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int fifa;
+int fds_fifa(void) { return fifa; }
+static int transforma(const PSXModPadFrame *f, PSXModPadOutput *o);
+static void carrega(void) { fifa = !strcmp(fds_txt(fds_acha("comandos", 0), "padrao", "original"), "fifa"); }
+/* o controle só passa por aqui com a seção; só durante a partida, a cada quadro, porque o motor limpa o registro quando a sessão recomeça */
+static void liga(void) {
+    static const PSXModPadTransform t = { sizeof t, PSX_MOD_PAD_TYPE_BIT(PSX_MOD_PAD_DIGITAL) | PSX_MOD_PAD_TYPE_BIT(PSX_MOD_PAD_DUALSHOCK), PSX_MOD_PAD_DUALSHOCK, transforma };
+    static int ligado; int vale = fifa && fds_partida() && !fds_piloto_no_controle();
+    if (vale || ligado) for (uint32_t i = 0; i < 4; i++) if (i || !fds_piloto_no_controle()) psx_mod_set_pad_transform(i, vale ? &t : NULL);
+    ligado = vale;
+}
+
+/* ---- botões ---- cada ação tem uma linha de cinco: controles 1 a 4 e o computador, que fica como está */
+static const struct { uint32_t a; uint16_t era, novo; } bot[] = {
+    { 0x80075860u, B_O, B_QUAD },       /* bola longa */
+    { 0x80075874u, B_QUAD, B_O },       /* chute */
+    { 0x80075888u, B_R1, B_R2 },        /* correr */
+    { 0x800758B0u, B_O, B_QUAD },       /* carrinho */
+    { 0x800758BAu, B_QUAD, B_R1 },      /* chamar um companheiro */
+};
+static void botoes(int novo) {
+    for (size_t i = 0; i < sizeof bot / sizeof *bot; i++) for (uint32_t c = 0; c < 4; c++) {
+        uint32_t a = bot[i].a + 2 * c; int de = novo ? bot[i].era : bot[i].novo;
+        if ((uint16_t)r16(a) == de) w16(a, novo ? bot[i].novo : bot[i].era);
+    }
+}
+
+/* ---- setas ---- */
+static struct { int vale; uint32_t b, x, y; } mando;     /* só para teste: o comando "mando" faz as vezes do controle 1 */
+static uint8_t seta[4];                 /* as de verdade: 1 cima, 2 direita, 4 baixo, 8 esquerda */
+static int rolando(void) { return fifa && fds_partida() && r8(FASE) == 6 && r8(SUBFASE) == 1 && r8(PARADA) != 1; }
+static int transforma(const PSXModPadFrame *f, PSXModPadOutput *o) {
+    PSXModPadFrame e = *f; int x, y; uint32_t b;
+    if (mando.vale && !f->player) { e.buttons = o->buttons = mando.b; e.lx = o->lx = mando.x; e.ly = o->ly = mando.y; }
+    x = (int)e.lx - 128; y = (int)e.ly - 128; b = e.buttons | 0xF0;
+    if (e.player < 4) seta[e.player] = (uint8_t)(~e.buttons >> 4 & 15);
+    if (!rolando()) return mando.vale && !e.player;
+    if (x * x + y * y > 48 * 48) {      /* oito direções iguais */
+        if (abs(x) * 100 > abs(y) * 41) b &= ~(x > 0 ? 0x20u : 0x80u);
+        if (abs(y) * 100 > abs(x) * 41) b &= ~(y > 0 ? 0x40u : 0x10u);
+    }
+    o->buttons = b;
+    return 1;
+}
+static int segura(int c) { return (uint16_t)r16(0x8007583Cu + 8u * (uint32_t)c); }
+static int aperta(int c) { return (uint16_t)r16(0x80075840u + 8u * (uint32_t)c); }
+
+/* ---- contas ---- */
+#define PI 3.14159265358979
+static int dif(int a, int b) { int d = (a - b) & 255; return d > 128 ? d - 256 : d; }
+static int x_(uint32_t p) { return (int16_t)r16(p + J_X); }
+static int z_(uint32_t p) { return (int16_t)r16(p + J_Z); }
+static double longe(uint32_t a, uint32_t b) { return hypot(x_(a) - x_(b), z_(a) - z_(b)); }
+static int rumo(uint32_t de, uint32_t a) { return (int)floor(atan2(z_(a) - z_(de), x_(a) - x_(de)) * 128 / PI + .5) & 255; }
+static int vira(int de, int para, int max) { int d = dif(para, de); return (de + (d > max ? max : d < -max ? -max : d)) & 255; }
+static double nota(uint32_t p, int n) { return fds_nota(p, n) ? fds_nota_hoje(p, n) : 70; }
+static double entre(double x, double a, double b) { return x < a ? a : x > b ? b : x; }
+static int quem_controla(int id) {      /* o controle de quem joga com ele, ou -1 */
+    for (uint32_t i = 0; i < 4; i++) if (r8(0x800758EBu + i) == id && r8(0x800758D9u + i) < 4) return r8(0x800758D9u + i);
+    return -1;
+}
+static int quer(int c) {                /* direção no campo do que o direcional pede, ou -1 */
+    int s = segura(c) >> 12, cam = r8(0x800757E5u), n = cam == 0 ? (s << 1 & 15) | s >> 3 : cam == 0x80 ? s >> 1 | (s << 3 & 8) : s, r = n ? r8(0x80137EB4u + (uint32_t)n) : 255;
+    return r == 255 ? -1 : r;
+}
+
+/* ---- lances ---- */
+enum { NADA, CERCA, PROTEGE, BOTE };
+static const uint8_t passo_[4] = { 0, 0x7D, 0x7C, 0x7B };           /* marca no jogador: se mudar, o jogo tomou conta */
+static struct { int e, t, testou, rumo, vel, solta; } lance[23];
+static struct { int ate, passa; } insiste[23];                      /* quem força a bola protegida tenta uma vez por encontrão */
+static int relogio, por_mim, conta[6];
+static const char *const nome[4] = { "", "cercar", "proteger", "bote" };
+
+#define G(f, a, b, c, d) psx_mod_call_guest(cpu, f, cpu->gpr[31], (uint32_t)(a), (uint32_t)(b), (uint32_t)(c), (uint32_t)(d))
+static void comeca(int id, uint32_t p, int e) {
+    memset(&lance[id], 0, sizeof lance[id]); lance[id].e = e; w8(p + J_ACAO, 2); w8(p + J_PASSO, passo_[e]); w8(p + 0x344, 1);
+    fds_evento("comando", "\"nome\":\"%s\",\"jogador\":%d", nome[e], id);
+}
+static int solta(int id, uint32_t p, int passo) {           /* devolve o jogador à rotina do jogo; passo 2 = com um botão para atender */
+    fds_evento("comando_fim", "\"nome\":\"%s\",\"jogador\":%d,\"passos\":%d", nome[lance[id].e], id, lance[id].t);
+    lance[id].e = NADA; w8(p + J_ACAO, 1); w8(p + J_PASSO, (uint8_t)passo); w8(p + J_ESPELHO, 0); return 0;
+}
+static void anda(CPUState *cpu, uint32_t p, int para, int olha, int vel) {      /* anda para um lado olhando para outro; para < 0 = parado */
+    if (para >= 0) G(0x800229E8u, p, para, olha, vel);
+    else {
+        G(0x80027F7Cu, p, 14, 0, 0); w8(p + J_FRENTE, (uint8_t)vira(r8(p + J_FRENTE), olha, 10));
+        if (r32(p + J_VEL) < 24 && r16(p + J_ANIM) != 1) { w32(p + J_VEL, 0); w8(p + J_RUMO, r8(p + J_FRENTE)); G(0x80027094u, p, 1, 0, 0); }
+    }
+    G(0x80026FD0u, p, 0, 0, 0); G(0x80027838u, p, 0, 0, 0);
+}
+static int cerca(CPUState *cpu, int id, uint32_t p, int c) {
+    int s = segura(c), dono = r8(DONO); double q = .75 + .3 * nota(p, N_CONTENCAO) / 99;
+    if (!(s & B_L2) || (aperta(c) & 0xF8) || seta[c & 3] || (dono ? r8(fds_jog(dono) + J_LADO) == r8(p + J_LADO) : ++lance[id].solta > 40)) return solta(id, p, aperta(c) & 0xF0 ? 2 : 0);
+    if (dono) lance[id].solta = 0;      /* no passe deles, continua cercando até alguém dominar */
+    anda(cpu, p, quer(c), rumo(p, JOG), (int)(r8(p + 0x34D) * (s & B_R2 ? 1.08 : .88) * q));
+    return 1;
+}
+static uint32_t rival(uint32_t p, double ate) {             /* o adversário mais perto, ou 0 */
+    uint32_t r = 0;
+    for (int i = 1; i < 23; i++) { uint32_t q = fds_jog(i); double d; if (r8(q + 1) && r8(q + J_LADO) != r8(p + J_LADO) && (d = longe(p, q)) < ate) { ate = d; r = q; } }
+    return r;
+}
+static int protege(CPUState *cpu, int id, uint32_t p, int c) {
+    uint32_t b = JOG, r; int fora, dono = r8(DONO);
+    if (dono != id || !(segura(c) & B_L2) || (aperta(c) & 0xF0) || seta[c & 3]) return solta(id, p, dono == id && (aperta(c) & 0xF0) ? 2 : 0);
+    r = rival(p, 1400);
+    /* a marcação do jogo só espera quem está parado: de tempos em tempos quem está colado arrisca o bote */
+    if (r && lance[id].t > 15 && longe(p, r) < 420 && quem_controla(r8(r + J_ID)) < 0 && !lance[r8(r + J_ID)].e && !r16(r + J_Y) && fds_sorte(1000) < 22) comeca(r8(r + J_ID), r, BOTE);
+    fora = r ? rumo(r, p) : quer(c) >= 0 ? quer(c) : r8(p + J_FRENTE);
+    lance[id].rumo = lance[id].t ? vira(lance[id].rumo, fora, 9) : r8(p + J_FRENTE); fora = lance[id].rumo;
+    anda(cpu, p, quer(c), fora, (int)(r8(p + 0x34D) * (.32 + .16 * nota(p, N_PROTECAO) / 99)));
+    { double a = fora * PI / 128, k = lance[id].t < 6 ? .3 : .6; int ax = x_(p) + (int)(100 * cos(a)), az = z_(p) + (int)(100 * sin(a));
+      w16(b + J_X, x_(b) + (int)((ax - x_(b)) * k)); w16(b + J_Z, z_(b) + (int)((az - z_(b)) * k)); w16(b + J_Y, -0x20); }
+    w8(b + J_ACAO, 2); w32(b + J_VEL, r32(p + J_VEL) << 8); w8(b + J_RUMO, r8(p + J_RUMO)); w32(b + J_VY, 0); w16(b + 0x364, 0);
+    w8(DONO, (uint8_t)id); w8(0x8007591Au, 0); G(0x800C2954u, 0, 0, 0, 0);
+    w32(p + J_FOLEGO, r32(p + J_FOLEGO) - 1);
+    return 1;
+}
+/* bote: um passo esticado na bola; um teste só, e quem erra fica para trás */
+enum { ESTICA = 25, LANCE_N = 16, VOLTA = 20 };
+static int bote(CPUState *cpu, int id, uint32_t p) {
+    int t = lance[id].t, dono = r8(DONO), n = fds_anim_quadros(ESTICA), k; uint32_t q = dono ? fds_jog(dono) : 0;
+    if (!t) {
+        double a = r8(JOG + J_RUMO) * PI / 128, v = q ? r32(q + J_VEL) * 5 : 0;          /* onde a bola estará no meio do lance */
+        lance[id].rumo = (int)floor(atan2(z_(JOG) + sin(a) * v - z_(p), x_(JOG) + cos(a) * v - x_(p)) * 128 / PI + .5) & 255;
+        lance[id].vel = r32(p + J_VEL) > r8(p + 0x34D) * 6 / 5 ? r32(p + J_VEL) : r8(p + 0x34D) * 6 / 5;
+        G(0x80027094u, p, ESTICA, 0, 0);
+    }
+    w8(p + J_FRENTE, (uint8_t)vira(r8(p + J_FRENTE), lance[id].rumo, 24)); w8(p + J_RUMO, (uint8_t)lance[id].rumo);
+    w32(p + J_VEL, t < 8 ? lance[id].vel : t < LANCE_N ? lance[id].vel * (LANCE_N + 2 - t) / 10 : lance[id].vel / 8);
+    G(0x80026FD0u, p, 0, 0, 0);
+    k = t * n / LANCE_N; if (n > 0 && k < n && k > r8(p + J_QUADRO)) { while (r8(p + J_QUADRO) < k && r8(p + J_QUADRO) < n - 1) G(0x80027838u, p, 0, 0, 0); }
+    if (q && t >= 3 && t <= 12 && !lance[id].testou && r8(q + J_LADO) != r8(p + J_LADO) && longe(p, JOG) < 320 && r16(JOG + J_Y) > -0xC0) {
+        int lado = abs(dif(rumo(q, p), r8(q + J_FRENTE)));      /* 0 = de frente para o dono, 128 = por trás */
+        double chance = 60 + (nota(p, N_DESARME) - (nota(q, N_DRIBLE) + nota(q, N_PROTECAO)) / 2) * .8 - (lance[dono].e == PROTEGE ? 34 : lado > 88 ? 30 : lado > 48 ? 8 : 0);
+        int foi = fds_sorte(1000) < (int)(entre(chance, 6, 92) * 10);
+        lance[id].testou = 1;
+        fds_evento("bote", "\"jogador\":%d,\"contra\":%d,\"chance\":%d,\"tomou\":%d", id, dono, (int)entre(chance, 6, 92), foi);
+        if (foi) {
+            lance[id].t++; solta(id, p, 0); por_mim = 1; G(0x800C4E48u, p, 1, 0, 0); por_mim = 0;
+            return 1;
+        }
+    }
+    if (t >= LANCE_N + VOLTA || (t > 8 && !dono && longe(p, JOG) < 500)) return solta(id, p, 0);
+    return 1;
+}
+
+/* antes da rotina do jogo; 1 = o passo deste jogador já foi feito */
+int fds_comanda(CPUState *cpu, uint32_t p) {
+    int id = r8(p + J_ID), c, e, a, dono = r8(DONO), contra, r = 0;
+    if (!fifa || id < 1 || id > 22) return 0;
+    e = lance[id].e; a = r8(p + J_ACAO);
+    if (e && (r8(SUBFASE) != 1 || a != 2 || r8(p + J_PASSO) != passo_[e])) { conta[4]++; lance[id].e = e = NADA; }
+    c = quem_controla(id);
+    if (e && e != BOTE && c < 0) return solta(id, p, 0);
+    if (r8(SUBFASE) != 1 || r8(0x8007B838u) || id == 1 || id == 12) return 0;
+    contra = dono && dono != id && r8(fds_jog(dono) + J_LADO) != r8(p + J_LADO);
+    if (c >= 0 && e != BOTE && (e || a <= 2 || a == 7) && !r16(p + J_Y)) {
+        if (contra && (aperta(c) & B_O) && longe(p, JOG) < 950) { if (e) solta(id, p, 0); comeca(id, p, BOTE); }
+        else if (!e && (segura(c) & (B_L2 | 0xF0)) == B_L2 && !seta[c & 3]) {
+            if (contra && longe(p, JOG) < 6500) comeca(id, p, CERCA);
+            else if (dono == id && r16(JOG + J_Y) >= -0x60 && longe(p, JOG) < 0x180) comeca(id, p, PROTEGE);
+        }
+    }
+    switch (lance[id].e) {
+    case CERCA: r = cerca(cpu, id, p, c); break;
+    case PROTEGE: r = protege(cpu, id, p, c); break;
+    case BOTE: r = bote(cpu, id, p); break;
+    }
+    if (r) lance[id].t++;
+    return r;
+}
+/* alguém vai tomar a bola do dono: com ela protegida, quem vem por trás do corpo quase não passa. 1 = não tomou */
+int fds_comando_segura(uint32_t p) {
+    int id = r8(p + J_ID), dono = r8(DONO); uint32_t q; double chance;
+    if (!fifa || por_mim || id < 1 || id > 22) return 0;
+    if (lance[id].e == BOTE) return 1;          /* no bote quem decide é o teste do bote */
+    if (dono < 1 || dono > 22 || dono == id || lance[dono].e != PROTEGE) return 0;
+    q = fds_jog(dono); if (r8(q + J_LADO) == r8(p + J_LADO)) return 0;
+    if (relogio > insiste[id].ate) {
+        int lado = abs(dif(rumo(q, p), rumo(q, JOG)));      /* 128 = o corpo está bem no meio */
+        chance = (lado > 72 ? 14 : lado > 40 ? 34 : 65) + (nota(p, N_DESARME) * .5 + nota(p, N_FORCA) * .5 - nota(q, N_PROTECAO) * .65 - nota(q, N_FORCA) * .35) * .8;
+        insiste[id].passa = fds_sorte(1000) < (int)(entre(chance, 3, 90) * 10);
+        fds_evento("protecao", "\"jogador\":%d,\"contra\":%d,\"chance\":%d,\"tomou\":%d", dono, id, (int)entre(chance, 3, 90), insiste[id].passa);
+    }
+    insiste[id].ate = relogio + 24;     /* encostado, vale o mesmo resultado */
+    return !insiste[id].passa;
+}
+
+static void quadro(void) {
+    static struct { int s, n, foi; } at[4]; static int posto;
+    int vale = fifa && fds_partida();
+    relogio++; liga();
+    if (vale || posto) { botoes(vale); posto = vale; }
+    for (int c = 0; c < 4; c++) {       /* L2 + seta: espera firmar, para a diagonal não virar duas */
+        int s = vale && r8(FASE) == 6 && r8(PARADA) != 1 && (segura(c) & B_L2) ? seta[c] : 0;
+        if (s != at[c].s) { at[c].s = s; at[c].n = 0; if (!s) at[c].foi = 0; }
+        else if (s && ++at[c].n == 5 && !at[c].foi) { at[c].foi = 1; conta[5]++; fds_evento("atalho", "\"controle\":%d,\"setas\":%d", c, s); }
+    }
+}
+static void zera(void) { memset(lance, 0, sizeof lance); memset(insiste, 0, sizeof insiste); }
+static int comando(const char *a, char *r, int cap) {
+    if (!strncmp(a, "mando", 5)) { unsigned b, x, y; mando.vale = sscanf(a + 5, "%x %u %u", &b, &x, &y) == 3; if (mando.vale) { mando.b = b & 0xFFFF; mando.x = x & 255; mando.y = y & 255; } return snprintf(r, cap, "{\"mando\":%d}", mando.vale); }
+    if (strcmp(a, "comandos")) return 0;
+    int n = snprintf(r, cap, "{\"fifa\":%d,\"setas\":%d,\"perdidos\":%d,\"lances\":[", fifa, seta[0], conta[4]), k = 0;
+    for (int i = 1; i < 23; i++) if (lance[i].e) n += snprintf(r + n, cap - n, "%s{\"jogador\":%d,\"nome\":\"%s\",\"passo\":%d}", k++ ? "," : "", i, nome[lance[i].e], lance[i].t);
+    return n + snprintf(r + n, cap - n, "]}");
+}
+const FdsModulo fds_comandos = { "comandos", carrega, quadro, zera, comando };
+
+/* as combinações de L2 do original (mentalidade e estratégias) dão lugar às táticas */
+static int cala(CPUState *cpu) { (void)cpu; return fifa; }
+PSX_MOD_CONSTRUCTOR(registra_fds_comandos) {
+    FDS_TROCA("mentalidade", 0x800EE3F0u, cala, 0x3C078007u, 0x24E754E0u, 0x00003021u, 0x24080001u);
+    FDS_TROCA("estrategias", 0x800EE6F0u, cala, 0x27BDFFD0u, 0xAFB20018u, 0x24120001u, 0xAFB00010u);
+}

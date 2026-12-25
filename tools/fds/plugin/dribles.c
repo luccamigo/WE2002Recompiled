@@ -261,6 +261,7 @@ static int abalado(CPUState *cpu, int id, uint32_t p) {     /* marcador que caiu
 /* gancho de "este jogador tomou a bola do dono": quem caiu na finta fica no lugar e não toma */
 static int toma(CPUState *cpu) {
     int id = r8(cpu->gpr[4] + J_ID);
+    if (fds_comando_segura(cpu->gpr[4])) { cpu->gpr[2] = 1; return 1; }
     if (id < 1 || id > 22 || !abalo[id].dur || !r8(DONO) || r8(DONO) == id) return 0;
     cpu->gpr[2] = 1; return 1;
 }

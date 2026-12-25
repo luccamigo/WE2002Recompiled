@@ -120,7 +120,7 @@ static int freia(CPUState *cpu) {
     return 1;
 }
 
-/* ---- chute colocado ---- R2 segurado no chute: menos força, efeito e mira no canto; a nota decide o quanto ele acerta */
+/* ---- chute colocado ---- R1 segurado no chute: menos força, efeito e mira no canto; a nota decide o quanto ele acerta */
 static uint8_t coloca[23], viu_chute[23];
 static int curva_n, curva_lado;         /* o efeito entra depois do passo: a rotina do chute limpa o da bola */
 static void entorta(CPUState *cpu) {
@@ -130,7 +130,7 @@ static void entorta(CPUState *cpu) {
 }
 static double mira(int de_x, int de_z, int para_x, int para_z) { return atan2(para_z - de_z, para_x - de_x) * 128 / 3.14159265358979; }
 static int chute_colocado(uint32_t q, int dir, int *f, int *h) {
-    int gx = r8(q + J_LADO) ? -13088 : 13088, x = (int16_t)r16(JOG + J_X), z = (int16_t)r16(JOG + J_Z), lado, nota = fds_nota(q, N_FINALIZA), efeito = fds_nota(q, N_EFEITO), n;
+    int gx = r8(q + J_LADO) ? -13088 : 13088, x = (int16_t)r16(JOG + J_X), z = (int16_t)r16(JOG + J_Z), lado, nota = fds_nota(q, N_FINALIZA) ? fds_nota(q, N_FINALIZA) : 70, efeito = fds_nota(q, N_EFEITO) ? fds_nota(q, N_EFEITO) : 70, n;
     double alvo = mira(x, z, gx, 0), d = hypot(gx - x, z), desvio, erro, sai;
     *f = *f * 86 / 100; *h = *h * 92 / 100;
     n = (int)(8.5 - (efeito - 50) * .11); n = n < 3 ? 3 : n > 10 ? 10 : n;
@@ -145,11 +145,21 @@ static int chute_colocado(uint32_t q, int dir, int *f, int *h) {
     curva_n = n; curva_lado = sai > 0 ? 0 : 1;
     return (int)floor(alvo + sai * d / *f / n * .6 + erro + fds_sorte(1000) / 1000.0) & 255;
 }
-/* Desligado até a etapa dos comandos: hoje só o ensaio usa. Quando ligar, R2 segurado neste chute pede o colocado. */
-static int colocado_vale;
+/* Cavadinha: L1 segurado no chute. Sobe por cima de quem sai e cai atrás da linha; a finalização decide a dosagem. */
+static uint8_t cava[23];
+static int cavadinha(uint32_t q, int dir, int *f, int *h) {
+    int gx = r8(q + J_LADO) ? -13088 : 13088, x = (int16_t)r16(JOG + J_X), z = (int16_t)r16(JOG + J_Z), nota = fds_nota(q, N_FINALIZA) ? fds_nota(q, N_FINALIZA) : 70;
+    double alvo = mira(x, z, gx, 0), d = hypot(gx - x, z), sobe = 17 + d / 420, erro = (fds_sorte(2001) + fds_sorte(2001) - 2000) / 2000.0;
+    sobe = sobe < 18 ? 18 : sobe > 32 ? 32 : sobe; *h = (int)sobe;
+    if (fabs(remainder(dir - alvo, 256)) > 32) { *f = *f * 6 / 10; return dir; }
+    { double para = z + tan((dir + (gx < 0 ? 128 : 0)) * 3.14159265358979 / 128) * (gx - x); para = para > 640 ? 640 : para < -640 ? -640 : para; alvo = mira(x, z, gx, (int)para); d = hypot(gx - x, para - z); }
+    *f = (int)(d / (sobe + sqrt(sobe * sobe - 180)) * (1 + erro * (.05 + (99 - nota) * .005)));          /* passos até descer à altura de 1 m */
+    if (*f < 24) *f = 24; if (*f > 200) *f = 200;
+    return (int)floor(alvo + (fds_sorte(2001) - 1000) / 1000.0 * (1 + (99 - nota) * .05) + .5) & 255;
+}
 static void quer_colocar(uint32_t p, int id, int acao) {
-    if (acao != 4 || !colocado_vale) { coloca[id] = viu_chute[id] = 0; return; }
-    if (r8(p + J_CTRL) < 4) { if (r16(p + J_SEGURA) & B_R2) coloca[id] = 1; }
+    if (acao != 4 || !fds_fifa()) { coloca[id] = viu_chute[id] = cava[id] = 0; return; }
+    if (r8(p + J_CTRL) < 4) { int s = (uint16_t)r16(p + J_SEGURA); if (s & B_L1) cava[id] = 1; else if (s & B_R1) coloca[id] = 1; }
     else if (!viu_chute[id]) {
         int nota = fds_nota(p, N_FINALIZA); double d = hypot((r8(p + J_LADO) ? -13088 : 13088) - (int16_t)r16(p + J_X), (int16_t)r16(p + J_Z)) / 260;
         coloca[id] = nota >= 70 && d > 9 && d < 24 && fds_sorte(100) < (nota - 60) * 3 / 2;
@@ -190,15 +200,17 @@ static int passo(CPUState *cpu) {       /* um passo de um jogador: aqui dentro e
     if (id > 22) return 0;
     vigia_ensaio();
     if (ec_quem && id == ec_quem) { ec_quem = 0; chuta_ensaio(cpu, p); }
-    if (fds_dribla(cpu, p)) return 1;
+    if (fds_dribla(cpu, p) || fds_comanda(cpu, p)) return 1;
     pct = pct_corrida(p); acao = r8(p + J_ACAO); notas = fds_nota(p, N_RESISTENCIA) > 0;
     if (!correndo(acao)) pct = 100;
     pct = fds_pct(pct, pct_nota(p));
-    if (c == 100 && pct == 100 && !notas) return 0;
-    if (notas) { quer_colocar(p, id, acao); fds_efeito_lance(&e, p, acao); }
+    if (c == 100 && pct == 100 && !notas && !fds_fifa()) return 0;
+    quer_colocar(p, id, acao);
+    if (notas) fds_efeito_lance(&e, p, acao);
     antes = r32(p + J_FOLEGO); pos[0] = (int16_t)r16(p + J_X); pos[1] = (int16_t)r16(p + J_Z);
     func_override_call_original(cpu);
-    if (notas) { fds_nota_volta(&e); entorta(cpu); }
+    if (notas) fds_nota_volta(&e);
+    entorta(cpu);
     gasto = antes - r32(p + J_FOLEGO);
     if (gasto > 0 && gasto < 100) {
         int t = (notas ? fds_nota_cansa(p, gasto) * 11 / 10 * c / 100 : gasto * c) + resto[id];
@@ -218,16 +230,19 @@ static int passo(CPUState *cpu) {       /* um passo de um jogador: aqui dentro e
 
 /* O passo inteiro, na cadência que o módulo de animações pede: animação, deslocamento e regras andam juntos. */
 static int age(CPUState *cpu) {
-    static uint16_t guardado[23]; uint32_t p = cpu->gpr[4], g[4], ra = cpu->gpr[31]; int id = r8(p + J_ID), n, a0, f0;
+    static uint16_t guardado[23]; uint32_t p = cpu->gpr[4], g[4], ra = cpu->gpr[31], c; int id = r8(p + J_ID), n, a0, f0, era;
     if (id > 22) return 0;
     n = fds_ritmo(p); a0 = r16(p + J_ANIM); f0 = r8(p + J_QUADRO); memcpy(g, &cpu->gpr[4], sizeof g);
-    if (!n) { guardado[id] |= r16(p + J_APERTA); return 1; }       /* o botão apertado espera o próximo passo */
-    if (guardado[id]) { w16(p + J_APERTA, r16(p + J_APERTA) | guardado[id]); guardado[id] = 0; }
+    c = r8(p + J_CTRL) < 4 && !r8(p + 0x334) ? 0x80075840u + 8u * r8(p + J_CTRL) : 0; era = c ? r16(c) : 0;       /* quem joga: a rotina copia os botões daqui */
+    if (!n) { guardado[id] |= era; return 1; }      /* o botão apertado espera o próximo passo */
+    if (c && guardado[id]) w16(c, era | guardado[id]);
+    guardado[id] = 0;
     for (int i = 0; i < n; i++) {
-        if (i) { memcpy(&cpu->gpr[4], g, sizeof g); cpu->gpr[31] = ra; w16(p + J_APERTA, 0); }
+        if (i) { memcpy(&cpu->gpr[4], g, sizeof g); cpu->gpr[31] = ra; if (c) w16(c, 0); }
         if (!passo(cpu)) func_override_call_original(cpu);
         fds_momentos(cpu, p, a0, f0); a0 = r16(p + J_ANIM); f0 = r8(p + J_QUADRO);
     }
+    if (c) w16(c, era);
     return 1;
 }
 
@@ -254,11 +269,12 @@ static int bate(CPUState *cpu) {        /* (quem, direção, força, altura) */
         if (!passe && acao != 9 && acao != 0x0A && acao != 0x41 && fds_nota(q, N_POTENCIA)) pct = pct * (1000 + (fds_nota(q, N_POTENCIA) - 70) * 6) / 1000;
         nf = fds_pct(f, pct); nh = fds_pct(h, passe ? v[ALT_PASSE] : v[ALT_CHUTE]);
         if (nf > 0x7F0) nf = 0x7F0;
-        if (!passe && coloca[id]) nd = chute_colocado(q, dir, &nf, &nh);
+        if (!passe && cava[id]) nd = cavadinha(q, dir, &nf, &nh);
+        else if (!passe && coloca[id]) nd = chute_colocado(q, dir, &nf, &nh);
         fds_efeito_toque(q, acao, passe, !passe, &nd, &nf);
         if (erro) nd = (nd + fds_sorte(2 * erro + 1) - erro) & 255;
         fds_anim_toque(q);
-        fds_evento(passe ? "passe" : "chute", "\"jogador\":%d,\"acao\":%d,\"anim\":%d,\"forca\":%d,\"altura\":%d,\"direcao\":%d", id, acao, r16(q + J_ANIM), nf, nh, nd);
+        fds_evento(passe ? "passe" : "chute", "\"jogador\":%d,\"modo\":%d,\"acao\":%d,\"anim\":%d,\"forca\":%d,\"altura\":%d,\"direcao\":%d", id, passe ? 0 : cava[id] ? 2 : coloca[id], acao, r16(q + J_ANIM), nf, nh, nd);
     }
     if (nf == f && nh == h && nd == dir) return 0;
     cpu->gpr[5] = (uint32_t)nd; cpu->gpr[6] = (uint32_t)nf; cpu->gpr[7] = (uint32_t)nh;
