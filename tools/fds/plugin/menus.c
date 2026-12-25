@@ -566,6 +566,7 @@ static void quadro(void) {
         if (t->quando == SEMPRE && !t->aberta) abre(t);
         if (t->aberta && t->some && fds_quadro() - t->desde > (uint32_t)t->some * 60 / 1000) fecha(t);
     }
+    if (m && npilha) w16(0x80075914u, 0);   /* o jogo conta 90 s sem botão e vai para a demonstração, e não vê os botões das nossas telas */
     guarda_times();
     responde();
     /* a partida para enquanto a tela de cima pedir: o jogo fica no estado de pausa dele, sem o menu de pausa */
