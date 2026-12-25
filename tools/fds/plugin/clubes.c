@@ -18,7 +18,7 @@ static int8_t camisa_[TIMES_N][2];     /* desenho + 1, 0 = não mexe */
 static uint32_t escudos_; static int leu;
 
 static FdsClube cara_[TIMES_N];
-const FdsClube *fds_clube(int t) { static const FdsClube nada = { "", 0x334155FFu, 0x94A3B8FFu, 0, -1 }; return t >= 0 && t < TIMES_N && cara_[t].sigla ? &cara_[t] : &nada; }
+const FdsClube *fds_clube(int t) { static const FdsClube nada = { "", 0x334155FFu, 0x94A3B8FFu, 0, -1, NULL, NULL, NULL, 0, 0, 0, -1, NULL }; return t >= 0 && t < TIMES_N && cara_[t].sigla ? &cara_[t] : &nada; }
 static uint32_t cor_(const char *s) { return s && *s == '#' ? (uint32_t)strtoul(s + 1, NULL, 16) << 8 | 255 : 0x334155FFu; }
 const char *fds_nome_clube(int t) { return t >= 0 && t < TIMES_N ? nome_[t] : NULL; }
 
@@ -30,7 +30,8 @@ static void carrega(void) {
         int v[8], c[2]; const int n = fds_lista(fds_txt(s, "vagas", ""), v, 8), nc = fds_lista(fds_txt(s, "camisas", ""), c, 2);
         for (int k = 0; k < n; k++) if (v[k] >= 0 && v[k] < TIMES_N) {
             nome_[v[k]] = fds_txt(s, "nome", NULL);
-            if (fds_txt(s, "sigla", NULL)) { const char *f = fds_txt(s, "tela", NULL); cara_[v[k]] = (FdsClube){ fds_txt(s, "sigla", ""), cor_(fds_txt(s, "cor1", NULL)), cor_(fds_txt(s, "cor2", NULL)), fds_num(s, "forca", 0), f ? tela_imagem(f) : -1 }; }
+            if (fds_txt(s, "sigla", NULL)) { const char *f = fds_txt(s, "tela", NULL); cara_[v[k]] = (FdsClube){ fds_txt(s, "sigla", ""), cor_(fds_txt(s, "cor1", NULL)), cor_(fds_txt(s, "cor2", NULL)), fds_num(s, "forca", 0), f ? tela_imagem(f) : -1,
+                fds_txt(s, "curto", nome_[v[k]]), fds_txt(s, "pais", NULL), fds_txt(s, "liga", "Times"), fds_num(s, "ata", 0), fds_num(s, "mei", 0), fds_num(s, "def", 0), v[0], s }; }
             for (int j = 0; j < nc; j++) if (c[j] >= 0 && c[j] < 6) camisa_[v[k]][j] = (int8_t)(c[j] + 1);
         }
         for (const char *p = fds_txt(s, "escudo", NULL); p && *p; p++) h = (h ^ (uint8_t)*p) * 16777619u;

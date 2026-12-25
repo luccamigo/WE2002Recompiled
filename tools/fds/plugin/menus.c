@@ -53,6 +53,7 @@ static int *var_de(const char *n, size_t t, int cria) {
     memcpy(var[nvar].nome, n, t); var[nvar].nome[t] = 0; var[nvar].v = 0;
     return &var[nvar++].v;
 }
+int *fds_menus_variavel(const char *n) { return var_de(n, strlen(n), 1); }
 static int minuto(void) {
     int t = 9000 * (r8(DURACAO) + 1), q = r8(TEMPO), et = q > 1; if (et) t /= 3;
     int m = t ? (int)((int64_t)(t - r32(RELOGIO)) * (et ? 15 : 45) / t) : 0;
@@ -126,10 +127,11 @@ static void guarda_times(void) {
     }
 }
 static int nome_time(int t, char *o, int cap) {
-    const char *n = fds_nome_clube(t);
+    const char *n = fds_clube(t)->curto; if (!n) n = fds_nome_clube(t);
     if (n) { int k = snprintf(o, (size_t)cap, "%s", n); return k < cap ? k : cap - 1; }
     return snprintf(o, (size_t)cap, "%s", t >= 0 && t < 95 ? times_[t] : "");
 }
+int fds_nome_time(int t, char *o, int cap) { return nome_time(t, o, cap); }
 static const char *monta(const char *s, char *o, int cap) {
     int n = 0;
     while (*s && n < cap - 1) {
@@ -300,6 +302,8 @@ static void faz(const char *a, Tela *de) {
         else if (!strcmp(b, "som")) som((int)strtol(arg, NULL, 0));
         else if (!strcmp(b, "aperta")) { aperta_b = botao_de(arg, 1); aperta_n = 6; }
         else if (!strcmp(b, "carreira")) { fecha_pilha(); fds_carreira_abre(); }
+        else if (!strcmp(b, "selecao")) fds_frente_escolha(arg);
+        else if (!strcmp(b, "elencos")) { char *v = strchr(arg, ','); if (v) *v++ = 0; fds_frente_elenco(conta(arg), v ? conta(v) : -1); }
         else if (!strcmp(b, "seguir")) { fecha_pilha(); segue = 60 * 40; }
         else if (!strcmp(b, "camera")) { char c[32]; snprintf(c, sizeof c, "camera %d", conta(arg)); manda(c); }
         else if (!strcmp(b, "ajuste")) { char *ig = strchr(arg, '='), c[80]; if (ig) { *ig = 0; snprintf(c, sizeof c, "set %.40s=%d", arg, conta(ig + 1)); manda(c); } }
@@ -338,6 +342,7 @@ int fds_menus_controle(int c, uint32_t h) {
     uint16_t v = (uint16_t)r16(h), novo = v & (uint16_t)~cru[c]; int pode = tela_viva() && !fds_pilotando();
     cru[c] = v;
     if (pode && fds_carreira_controle(c, v, novo, !npilha)) { preso[c] = v; w16(h, 0); w16(h + 4, 0); w16(h + 6, 0); return 1; }
+    if (pode && fds_frente_controle(v, novo, c)) { segura = 0; preso[c] = v; w16(h, 0); w16(h + 4, 0); w16(h + 6, 0); return 1; }
     if (!npilha && pode && novo) for (int i = 0; i < ntela; i++) if (tela[i].quando == BOTAO_Q && novo & tela[i].qbotao) {
         if (!tela[i].captura && tela[i].aberta) fecha(&tela[i]); else abre(&tela[i]);
         preso[c] |= novo & tela[i].qbotao; novo = 0; break; }
@@ -494,7 +499,7 @@ static void desenha_item(Item *i, int foco) {
 }
 static void desenha(void) {
     static int vazia = 1; int alguma = 0, conv; Tela *t;
-    if (fds_carreira_ocupa()) { vazia = 0; return; }
+    if (fds_carreira_ocupa() || fds_frente_ocupa()) { vazia = 0; return; }
     conv = !npilha && fds_carreira_convida();
     for (int i = 0; i < ntela; i++) { float alvo = (float)vista(&tela[i]), p = tela[i].dur > 0 && tela[i].trans ? 1000.f / 60 / (float)tela[i].dur : 1; t = &tela[i];
         t->ani = t->ani < alvo ? (t->ani + p > 1 ? 1 : t->ani + p) : t->ani > alvo ? (t->ani - p < 0 ? 0 : t->ani - p) : t->ani; alguma |= t->ani > 0; }

@@ -5,19 +5,20 @@
  * dele olham o número da animação. O ritmo muda o passo inteiro do jogador, e assim toque, chute e corrida acompanham. */
 #include "fds.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum { MTRA = 128, MRIT = 255, MEST = 64, MMOM = 128, MANI = 24, PARTES = 12, QUADRO96 = 96, ATORES = 24 };
 typedef struct { float q[4], t[3]; } Peca;
 typedef struct { int de, para, n; } Transicao;
-typedef struct { const char *nome; int ani[MANI], na, usa, livre, time, vaga, quem, bola, placar, fol0, fol1, vel0, vel1, min0, min1, quadro; uint32_t vezes; } Estado;
+typedef struct { const char *nome; int ani[MANI], na, usa, livre, time, vaga, quem, bola, placar, fol0, fol1, vel0, vel1, min0, min1, chance, quadro; uint32_t vezes; } Estado;
 typedef struct { int ani, quadro, time, vaga, chance; const char *acao; uint32_t vezes; } Momento;
 static Transicao tra[MTRA]; static int ntra, padrao;
 static int ritmo[256], nrit;
 static Estado est[MEST]; static int nest;
 static Momento mom[MMOM]; static int nmom;
 static uint32_t rascunho, misturas;     /* um quadro de animação por ator, na memória própria */
-static struct { int id, esp, t, n, resto; uint32_t visto, relogio; Peca agora[PARTES], de[PARTES]; } ator[ATORES];
+static struct { int id, esp, t, n, resto, orig, q0, sorte; uint32_t visto, relogio; Peca agora[PARTES], de[PARTES]; } ator[ATORES];
 
 /* ---- pose ---- 8 bytes por peça: três giros de 10 bits (volta = 256) e a posição */
 static float com_sinal(uint32_t v, int bits) { return (float)((int32_t)(v << (32 - bits)) >> (32 - bits)); }
@@ -66,7 +67,7 @@ static int minuto(void) {
     if (t > 1) return 90;
     return 45 * t + (tot ? 45 * (tot - r) / tot : 0);
 }
-static int vale(const Estado *e, uint32_t p, int a) {
+static int vale(const Estado *e, uint32_t p, int a, int *sorte) {
     int id = r8(p + J_ID), time = r8(p + J_TIME) & 1, vaga = r8(p + J_VAGA), ok = 0, d;
     for (int i = 0; i < e->na && !ok; i++) ok = e->ani[i] == a;
     if (!ok || id > 22) return 0;
@@ -77,7 +78,9 @@ static int vale(const Estado *e, uint32_t p, int a) {
     if (e->placar) { d = r8(GOLS + time) - r8(GOLS + (time ^ 1)); if (e->placar != (d > 0 ? 1 : d ? 3 : 2)) return 0; }
     if (e->fol0 > 0 || e->fol1 < 100) { int m = r32(0x800625E8u + (uint32_t)(time * 23 + vaga) * 4); if (id > 22 || fora(m > 0 ? (int)((int64_t)r32(p + J_FOLEGO) * 100 / m) : 100, e->fol0, e->fol1)) return 0; }
     if (e->vel0 > 0 || e->vel1 < 200) { int m = r8(p + 0x34D); if (fora(m ? r32(p + J_VEL) * 100 / m : 0, e->vel0, e->vel1)) return 0; }
-    return !fora(minuto(), e->min0, e->min1);
+    if (fora(minuto(), e->min0, e->min1)) return 0;
+    if (e->chance < 100 && (*sorte -= e->chance) >= 0) return 0;      /* um sorteio por animação: chances 30 e 30 somam 60 */
+    return 1;
 }
 
 static int quadros_de(int de, int para) {   /* a regra mais específica vence */
@@ -96,10 +99,12 @@ static int desenha(CPUState *cpu) {
     if (!rascunho && !(rascunho = psx_mod_alloc_guest_memory(ATORES * QUADRO96, 16))) return 0;
     passada++;
     for (int i = 1; i < ATORES; i++) {
-        uint32_t p = fds_jog(i), lista, pose, meu = rascunho + (uint32_t)i * QUADRO96; int a, ef, esp, q, k = -1, troca, nq;
+        uint32_t p = fds_jog(i), lista, pose, meu = rascunho + (uint32_t)i * QUADRO96; int a, ef, esp, q, k = -1, troca, nq, sorte;
         if (!r8(p + 1) || r8(p + 0x338)) { ator[i].visto = 0; continue; }
         a = ef = r16(p + J_ANIM); esp = r8(p + J_ESPELHO) != 0; q = r8(p + J_QUADRO);
-        for (int e = 0; e < nest && k < 0; e++) if (vale(&est[e], p, a)) k = e;
+        if (!ator[i].visto || ator[i].visto + 1 != passada || ator[i].orig != a || (q < ator[i].q0 && q < 3)) ator[i].sorte = fds_sorte(100);
+        ator[i].orig = a; ator[i].q0 = q; sorte = ator[i].sorte;
+        for (int e = 0; e < nest && k < 0; e++) if (vale(&est[e], p, a, &sorte)) k = e;
         if (k >= 0 && fds_anim(est[k].usa)) ef = est[k].usa; else k = -1;
         pose = (uint32_t)r32(p + 0x1C);
         troca = !ator[i].visto || ator[i].visto + 1 != passada || ator[i].id != ef;
@@ -156,8 +161,25 @@ static void faz(CPUState *cpu, uint32_t p, const char *a) {
         } else fds_acao(b);
     }
 }
+/* ---- uso ---- quantas vezes cada animação começou, em que ações, e em que quadro a bola foi tocada: "animacoes" no ensaio */
+static struct { uint32_t vezes, toques, soma; uint8_t acao[4], q0, q1; } uso[256]; static int dono_era;
+void fds_anim_toque(uint32_t p) {
+    int a = r16(p + J_ANIM) & 255, q = r8(p + J_QUADRO);
+    if (!uso[a].toques++ || q < uso[a].q0) uso[a].q0 = (uint8_t)q;
+    if (q > uso[a].q1) uso[a].q1 = (uint8_t)q;
+    uso[a].soma += (uint32_t)q;
+}
+static void anota(uint32_t p, int a, int a0) {
+    int d = r8(DONO), ac = r8(p + J_ACAO), i = 0;
+    if (d != dono_era && (!d || d == r8(p + J_ID))) { if (d) fds_anim_toque(p); dono_era = d; }
+    if (a == a0) return;
+    a &= 255; uso[a].vezes++;
+    while (i < 3 && uso[a].acao[i] && uso[a].acao[i] != ac) i++;
+    uso[a].acao[i] = (uint8_t)ac;
+}
 void fds_momentos(CPUState *cpu, uint32_t p, int a0, int f0) {
     int a = r16(p + J_ANIM), f = r8(p + J_QUADRO), time = r8(p + J_TIME) & 1;
+    anota(p, a, a0);
     if (!nmom || (a == a0 && f == f0) || r8(FASE) != 6) return;
     for (int i = 0; i < nmom; i++) {
         Momento *m = &mom[i];
@@ -177,7 +199,7 @@ static void carrega(void) {
         Estado *e = &est[nest];
         *e = (Estado){ .nome = fds_txt(s, "nome", ""), .usa = fds_num(s, "usa", -1), .livre = fds_num(s, "livre", 0), .time = fds_num(s, "time", -1), .vaga = fds_num(s, "vaga", -1),
             .quem = fds_num(s, "quem", 0), .bola = fds_num(s, "bola", 0), .placar = fds_num(s, "placar", 0), .fol0 = fds_num(s, "folego_min", 0), .fol1 = fds_num(s, "folego_max", 100),
-            .vel0 = fds_num(s, "velocidade_min", 0), .vel1 = fds_num(s, "velocidade_max", 200), .min0 = fds_num(s, "minuto_min", 0), .min1 = fds_num(s, "minuto_max", 200) };
+            .vel0 = fds_num(s, "velocidade_min", 0), .vel1 = fds_num(s, "velocidade_max", 200), .min0 = fds_num(s, "minuto_min", 0), .min1 = fds_num(s, "minuto_max", 200), .chance = fds_num(s, "chance", 100) };
         e->na = fds_lista(fds_txt(s, "animacoes", ""), e->ani, MANI);
         if (e->na > 0 && e->usa >= 0) nest++;
     }
@@ -190,9 +212,15 @@ static void zera(void) { rascunho = 0; memset(ator, 0, sizeof ator); }
 
 static int comando(const char *a, char *r, int cap) {
     int n;
-    if (strcmp(a, "movimento")) return 0;
+    if (!strncmp(a, "animacoes ", 10)) {        /* [animação, quadros, vezes, toques, primeiro, médio, último quadro do toque, ações] */
+        n = snprintf(r, cap, "[");
+        for (int i = atoi(a + 10); i < 256 && n < cap - 80; i++) if (uso[i].vezes) n += snprintf(r + n, cap - n, "%s[%d,%d,%u,%u,%d,%u,%d,%d,%d,%d,%d]", n > 1 ? "," : "", i, fds_anim_quadros(i), (unsigned)uso[i].vezes, (unsigned)uso[i].toques,
+            uso[i].q0, (unsigned)(uso[i].toques ? uso[i].soma / uso[i].toques : 0), uso[i].q1, uso[i].acao[0], uso[i].acao[1], uso[i].acao[2], uso[i].acao[3]);
+        return n + snprintf(r + n, cap - n, "]");
+    }
+    if (strncmp(a, "movimento", 9) || (a[9] && a[9] != ' ')) return 0;      /* "movimento N": estados a partir do N */
     n = snprintf(r, cap, "{\"transicao\":%d,\"regras\":%d,\"misturas\":%u,\"ritmos\":%d,\"estados\":[", padrao, ntra, (unsigned)misturas, nrit);
-    for (int i = 0; i < nest && n < cap - 110; i++) { int usa = 0; for (int j = 1; j < ATORES; j++) usa += ator[j].visto && ator[j].id == est[i].usa; n += snprintf(r + n, cap - n, "%s{\"usa\":%d,\"vezes\":%u,\"agora\":%d,\"quadro\":%d}", i ? "," : "", est[i].usa, (unsigned)est[i].vezes, usa, est[i].quadro); }
+    for (int i0 = atoi(a + 9), i = i0; i < nest && n < cap - 110; i++) { int usa = 0; for (int j = 1; j < ATORES; j++) usa += ator[j].visto && ator[j].id == est[i].usa; n += snprintf(r + n, cap - n, "%s{\"usa\":%d,\"vezes\":%u,\"agora\":%d,\"quadro\":%d}", i > i0 ? "," : "", est[i].usa, (unsigned)est[i].vezes, usa, est[i].quadro); }
     n += snprintf(r + n, cap - n, "],\"momentos\":[");
     for (int i = 0; i < nmom && n < cap - 20; i++) n += snprintf(r + n, cap - n, "%s%u", i ? "," : "", (unsigned)mom[i].vezes);
     return n + snprintf(r + n, cap - n, "]}");

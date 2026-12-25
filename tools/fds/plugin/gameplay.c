@@ -95,13 +95,19 @@ static int pct_corrida(uint32_t p) {
     int pct = goleiro(p) ? v[VEL_GOL] : com_bola(p) ? fds_pct(v[VEL], v[VEL_BOLA]) : v[VEL];
     return time_cpu(p) ? fds_pct(pct, v[CPU_VEL]) : pct;
 }
+/* a nota na corrida cheia: o jogo separa pouco os níveis, e com a bola quase nada (3 = conduzindo na corrida) */
+static int pct_nota(uint32_t p) {
+    int a = r8(p + J_ACAO), n = fds_nota(p, N_VELOCIDADE);
+    if (!n || goleiro(p) || (a > 3 && a != 7) || r32(p + J_VEL) * 10 <= r8(p + 0x34D) * 7) return 100;
+    return 100 + (int)lround((n - 70) * (com_bola(p) ? .35 : .25));
+}
 /* sem bola, conduzindo, girando, corrida da IA; o goleiro usa 130 (se coloca) e 157 (sai do gol) */
 static int correndo(int acao) { return acao <= 2 || acao == 7 || acao == 130 || acao == 157; }
 
 static int corre(CPUState *cpu) {       /* (jogador, velocidade desejada, divisor da aceleração) */
-    int divi = (int)cpu->gpr[6], nd;
-    if (v[ACEL] == 100 || divi <= 0) return 0;
-    nd = divi * 100 / v[ACEL];          /* passo = desejada / divisor */
+    int divi = (int)cpu->gpr[6], nd, n = fds_nota(cpu->gpr[4], N_ACELERA), ac = n ? v[ACEL] * (100 + (n - 70)) / 100 : v[ACEL];
+    if (ac == 100 || divi <= 0) return 0;
+    nd = v[ACEL] == ac ? divi * 100 / ac : (divi * 100 + ac / 2) / ac;          /* passo = desejada / divisor */
     cpu->gpr[6] = (uint32_t)(nd < 1 ? 1 : nd);
     func_override_call_original(cpu);
     return 1;
@@ -114,39 +120,93 @@ static int freia(CPUState *cpu) {
     return 1;
 }
 
-/* ensaio: "chute_ensaio x z forca altura alvo_z" põe um atacante sozinho contra o goleiro e chuta mirando um ponto do gol */
-static int ec[5], ec_quem;
+/* ---- chute colocado ---- R2 segurado no chute: menos força, efeito e mira no canto; a nota decide o quanto ele acerta */
+static uint8_t coloca[23], viu_chute[23];
+static int curva_n, curva_lado;         /* o efeito entra depois do passo: a rotina do chute limpa o da bola */
+static void entorta(CPUState *cpu) {
+    if (!curva_n) return;
+    w16(JOG + 0x364, curva_n); w16(JOG + 0x366, curva_lado); curva_n = 0;
+    psx_mod_call_guest(cpu, 0x800C2A74u, cpu->gpr[31], 0, 0, 0, 0);        /* a previsão de onde ela cai, já com o efeito */
+}
+static double mira(int de_x, int de_z, int para_x, int para_z) { return atan2(para_z - de_z, para_x - de_x) * 128 / 3.14159265358979; }
+static int chute_colocado(uint32_t q, int dir, int *f, int *h) {
+    int gx = r8(q + J_LADO) ? -13088 : 13088, x = (int16_t)r16(JOG + J_X), z = (int16_t)r16(JOG + J_Z), lado, nota = fds_nota(q, N_FINALIZA), efeito = fds_nota(q, N_EFEITO), n;
+    double alvo = mira(x, z, gx, 0), d = hypot(gx - x, z), desvio, erro, sai;
+    *f = *f * 86 / 100; *h = *h * 92 / 100;
+    n = (int)(8.5 - (efeito - 50) * .11); n = n < 3 ? 3 : n > 10 ? 10 : n;
+    desvio = remainder(dir - alvo, 256);
+    if (fabs(desvio) > 28 || d > 9100) { curva_n = n; curva_lado = desvio > 0 ? 0 : 1; return dir; }       /* longe ou torto: só o efeito */
+    /* para o lado que ele apontou; no meio, o canto mais longe */
+    { double bate_em = z + tan((dir + (gx < 0 ? 128 : 0)) * 3.14159265358979 / 128) * (gx - x); lado = bate_em > 260 ? 1 : bate_em < -260 ? -1 : z > 0 ? -1 : 1; }
+    alvo = mira(x, z, gx, lado * 720); sai = remainder(mira(x, z, gx, lado * 1000) - alvo, 256) > 0 ? 1 : -1;
+    erro = .5 + (nota < 88 ? (88 - nota) * .05 : 0) + (r8(q + 0x335) ? 1.5 : 0);
+    { double frente = fabs(remainder(alvo - r8(q + J_FRENTE), 256)); if (frente > 40) erro += (frente - 40) * .03; }
+    erro *= (fds_sorte(2001) + fds_sorte(2001) + fds_sorte(2001) - 3000) / 1000.0;
+    curva_n = n; curva_lado = sai > 0 ? 0 : 1;
+    return (int)floor(alvo + sai * d / *f / n * .6 + erro + fds_sorte(1000) / 1000.0) & 255;
+}
+/* Desligado até a etapa dos comandos: hoje só o ensaio usa. Quando ligar, R2 segurado neste chute pede o colocado. */
+static int colocado_vale;
+static void quer_colocar(uint32_t p, int id, int acao) {
+    if (acao != 4 || !colocado_vale) { coloca[id] = viu_chute[id] = 0; return; }
+    if (r8(p + J_CTRL) < 4) { if (r16(p + J_SEGURA) & B_R2) coloca[id] = 1; }
+    else if (!viu_chute[id]) {
+        int nota = fds_nota(p, N_FINALIZA); double d = hypot((r8(p + J_LADO) ? -13088 : 13088) - (int16_t)r16(p + J_X), (int16_t)r16(p + J_Z)) / 260;
+        coloca[id] = nota >= 70 && d > 9 && d < 24 && fds_sorte(100) < (nota - 60) * 3 / 2;
+    }
+    viu_chute[id] = 1;
+}
+
+/* ensaio: "chute_ensaio x z forca altura alvo_z [colocado]" põe um atacante sozinho contra o goleiro e chuta mirando um ponto do gol.
+ * Colocado + 2: sem goleiro, e a bola para antes da linha; + 4: o mesmo com o goleiro; "chutes" devolve onde cada um cruzaria. */
+static int ec[6], ec_quem, ec_limpo, ec_z[64], ec_n, ec_ant[2];
+static void vigia_ensaio(void) {
+    int x = (int16_t)r16(JOG + J_X), z = (int16_t)r16(JOG + J_Z);
+    if (!ec_limpo || (x == ec_ant[0] && z == ec_ant[1])) return;
+    if (x > (ec[5] & 4 ? 12850 : 12500) && x > ec_ant[0] + 40) {
+        if (ec_n < 64) ec_z[ec_n++] = z + (z - ec_ant[1]) * (13088 - x) / (x - ec_ant[0]);
+        w16(JOG + J_X, 0); w16(JOG + J_Z, 0); w32(JOG + J_VEL, 0); ec_limpo = 0;
+    }
+    ec_ant[0] = x; ec_ant[1] = z;
+}
 static void chuta_ensaio(CPUState *cpu, uint32_t p) {
     uint32_t b = JOG, q; int d;
     for (int i = 2; i < 23; i++) if (i != 12) {
         q = fds_jog(i); w16(q + J_X, (uint16_t)(-8000 - 150 * i)); w16(q + J_Z, (uint16_t)((i % 11 - 5) * 900)); w32(q + J_VEL, 0); w8(q + J_ACAO, 0); w8(q + J_PASSO, 0);
     }
-    for (int i = 1; i < 23; i += 11) if (r8(fds_jog(i) + J_LADO)) { q = fds_jog(i); w16(q + J_X, 12600); w16(q + J_Z, 0); w32(q + J_VEL, 0); w8(q + J_FRENTE, 128); w8(q + J_RUMO, 128); }
+    for (int i = 1; i < 23; i += 11) if (r8(fds_jog(i) + J_LADO)) { q = fds_jog(i); w16(q + J_X, 12600); w16(q + J_Z, ec[5] & 2 ? (uint16_t)-7000 : 0); w32(q + J_VEL, 0); w8(q + J_FRENTE, 128); w8(q + J_RUMO, 128); }
     d = (int)psx_mod_call_guest(cpu, 0x80026A58u, cpu->gpr[31], (uint32_t)ec[0], (uint32_t)ec[1], 13088, (uint32_t)ec[4]) & 255;
     w16(p + J_X, (uint16_t)ec[0]); w16(p + J_Z, (uint16_t)ec[1]); w8(p + J_FRENTE, (uint8_t)d); w8(p + J_RUMO, (uint8_t)d);
     w16(b + J_X, (uint16_t)(ec[0] + 110)); w16(b + J_Z, (uint16_t)ec[1]); w16(b + J_Y, (uint16_t)-0x20); w32(b + J_VY, 0); w8(b + J_ACAO, 2);
-    psx_mod_call_guest(cpu, 0x800C26F4u, cpu->gpr[31], p, (uint32_t)d, (uint32_t)ec[2], (uint32_t)ec[3]); w8(DONO, 0);
+    ec_limpo = ec[5] & 6; ec_ant[0] = ec[0]; ec_ant[1] = ec[1];
+    coloca[r8(p + J_ID)] = ec[5] & 1; psx_mod_call_guest(cpu, 0x800C26F4u, cpu->gpr[31], p, (uint32_t)d, (uint32_t)ec[2], (uint32_t)ec[3]); w8(DONO, 0);
+    coloca[r8(p + J_ID)] = 0; entorta(cpu);
 }
 
 static int passo(CPUState *cpu) {       /* um passo de um jogador: aqui dentro ele anda e gasta fôlego */
     static int resto[23], sobra[23][2];
-    uint32_t p = cpu->gpr[4]; int c = v[CANSACO], id = r8(p + J_ID), antes, gasto, pct, pos[2], acao;
+    uint32_t p = cpu->gpr[4]; int c = v[CANSACO], id = r8(p + J_ID), antes, gasto, pct, pos[2], acao, notas; FdsEmp e = { 0 };
     if (v[DUR] != 100) c = c * 100 / v[DUR];
     if (id > 22) return 0;
+    vigia_ensaio();
     if (ec_quem && id == ec_quem) { ec_quem = 0; chuta_ensaio(cpu, p); }
     if (fds_dribla(cpu, p)) return 1;
-    pct = pct_corrida(p); acao = r8(p + J_ACAO);
+    pct = pct_corrida(p); acao = r8(p + J_ACAO); notas = fds_nota(p, N_RESISTENCIA) > 0;
     if (!correndo(acao)) pct = 100;
-    if (c == 100 && pct == 100) return 0;
+    pct = fds_pct(pct, pct_nota(p));
+    if (c == 100 && pct == 100 && !notas) return 0;
+    if (notas) { quer_colocar(p, id, acao); fds_efeito_lance(&e, p, acao); }
     antes = r32(p + J_FOLEGO); pos[0] = (int16_t)r16(p + J_X); pos[1] = (int16_t)r16(p + J_Z);
     func_override_call_original(cpu);
+    if (notas) { fds_nota_volta(&e); entorta(cpu); }
     gasto = antes - r32(p + J_FOLEGO);
     if (gasto > 0 && gasto < 100) {
-        int t = gasto * c + resto[id];
+        int t = (notas ? fds_nota_cansa(p, gasto) * 11 / 10 * c / 100 : gasto * c) + resto[id];
         resto[id] = t % 100;
-        w32(p + J_FOLEGO, antes - t / 100);
+        gasto = t / 100; w32(p + J_FOLEGO, antes - gasto);
     }
-    if (pct != 100 && correndo(r8(p + J_ACAO))) for (int e = 0; e < 2; e++) {
+    if (notas) fds_efeito_passo(cpu, p, gasto);
+    if (pct != 100 && (correndo(r8(p + J_ACAO)) || (notas && r8(p + J_ACAO) == 3))) for (int e = 0; e < 2; e++) {
         uint32_t q = p + (e ? J_Z : J_X); int d = (int16_t)r16(q) - pos[e], t;
         if (!d || d > 160 || d < -160) { sobra[id][e] = 0; continue; }     /* reposicionado: não é corrida */
         t = d * pct + sobra[id][e];
@@ -184,15 +244,20 @@ static int tipo_de_lance(int a, int forca) {
 static int bate(CPUState *cpu) {        /* (quem, direção, força, altura) */
     uint32_t q = cpu->gpr[4]; int dir = cpu->gpr[5] & 255, f = (int)cpu->gpr[6], h = (int)cpu->gpr[7];
     int id = r8(q + J_ID), acao = r8(q + J_ACAO), tipo = tipo_de_lance(acao, f), erro = v[ERRO], nf = f, nh = h, nd = dir;
-    if (q == JOG || id > 22) return 0;
+    if (q == JOG || id > 22 || fds_efeito_interno()) return 0;
     if (tipo == TOQUE) {
         if (acao == 1 || acao == 2) nf = fds_pct(f, pct_corrida(q));    /* quem conduz mais rápido empurra mais longe */
+        nf = fds_pct(nf, pct_nota(q)); fds_efeito_conduz(q, acao, &nd, &nf);
     } else {
         int passe = tipo == PASSA, pct = passe ? v[PASSE] : v[CHUTE];
         if (time_cpu(q)) { if (!passe) pct = fds_pct(pct, v[CPU_CHUTE]); erro += v[CPU_ERRO]; }
+        if (!passe && acao != 9 && acao != 0x0A && acao != 0x41 && fds_nota(q, N_POTENCIA)) pct = pct * (1000 + (fds_nota(q, N_POTENCIA) - 70) * 6) / 1000;
         nf = fds_pct(f, pct); nh = fds_pct(h, passe ? v[ALT_PASSE] : v[ALT_CHUTE]);
         if (nf > 0x7F0) nf = 0x7F0;
-        if (erro) nd = (dir + fds_sorte(2 * erro + 1) - erro) & 255;
+        if (!passe && coloca[id]) nd = chute_colocado(q, dir, &nf, &nh);
+        fds_efeito_toque(q, acao, passe, !passe, &nd, &nf);
+        if (erro) nd = (nd + fds_sorte(2 * erro + 1) - erro) & 255;
+        fds_anim_toque(q);
         fds_evento(passe ? "passe" : "chute", "\"jogador\":%d,\"acao\":%d,\"anim\":%d,\"forca\":%d,\"altura\":%d,\"direcao\":%d", id, acao, r16(q + J_ANIM), nf, nh, nd);
     }
     if (nf == f && nh == h && nd == dir) return 0;
@@ -276,12 +341,13 @@ static int relogio(CPUState *cpu) {
 }
 
 /* ---- arbitragem ---- */
-static int julgando;
+static int julgando, faltas, cartoes;   /* os ajustes, já com a disciplina de quem deu o carrinho */
 static int falta(CPUState *cpu) {       /* (quem deu o carrinho, quem sofreu) → 1 = falta marcada */
-    uint32_t a = cpu->gpr[4], b = cpu->gpr[5];
+    uint32_t a = cpu->gpr[4], b = cpu->gpr[5]; double d;
     if (!fds_ligado) return 0;
-    if (v[FALTAS] < 100 && fds_sorte(100) >= v[FALTAS]) { w8(b + 0x335, 8); w16(a + 0x364, 1); cpu->gpr[2] = 0; return 1; }
-    julgando = v[FALTAS] != 100 || v[CARTOES] != 100;
+    d = fds_efeito_falta(a); faltas = (int)(v[FALTAS] * d); cartoes = (int)(v[CARTOES] * (d > 1 ? 1 + (d - 1) * .6 : d));
+    if (faltas < 100 && fds_sorte(100) >= faltas) { w8(b + 0x335, 8); w16(a + 0x364, 1); cpu->gpr[2] = 0; return 1; }
+    julgando = faltas != 100 || cartoes != 100;
     func_override_call_original(cpu);
     julgando = 0;
     if (cpu->gpr[2]) fds_evento("falta", "\"jogador\":%d,\"sofreu\":%d,\"cartao\":%d", r8(a + J_ID), r8(b + J_ID), r8(0x8007B89Cu));
@@ -289,12 +355,13 @@ static int falta(CPUState *cpu) {       /* (quem deu o carrinho, quem sofreu) �
 }
 static int sorteia(CPUState *cpu) {     /* sorteio do jogo; só interfere enquanto a falta é decidida */
     int n = (int)cpu->gpr[4];
+    if (n == 10 && cpu->gpr[31] == 0x80112BACu) return fds_efeito_larga(cpu);
     if (!julgando) return 0;
-    if (n == 100 && v[FALTAS] > 100) {  /* chance da falta: compara com 1 ou 12 em 100 */
-        cpu->gpr[2] = (uint32_t)(fds_sorte(100) * 100 / v[FALTAS]); return 1;
+    if (n == 100 && faltas > 100) {     /* chance da falta: compara com 1 ou 12 em 100 */
+        cpu->gpr[2] = (uint32_t)(fds_sorte(100) * 100 / faltas); return 1;
     }
-    if (n == 12 && v[CARTOES] != 100) { /* 0 = cartão; no original, 1 em 12 */
-        cpu->gpr[2] = fds_sorte(1200) < v[CARTOES] ? 0u : 1u; return 1;
+    if (n == 12 && cartoes != 100) {    /* 0 = cartão; no original, 1 em 12 */
+        cpu->gpr[2] = fds_sorte(1200) < cartoes ? 0u : 1u; return 1;
     }
     return 0;
 }
@@ -318,7 +385,7 @@ static void lugar(CPUState *cpu, int t, int i, int f, int *x, int *z) {
 static int posto(CPUState *cpu) {       /* (jogador, &x, &z): lugar dele na formação para a bola de agora */
     uint32_t p = cpu->gpr[4], px = cpu->gpr[5], pz = cpu->gpr[6]; int funcao = r8(p + 0x325), frente = r8(p + J_LADO) ? -1 : 1, x, z, m, t = r8(p + J_TIME) & 1;
     const int *w = vt[t], id = r8(p + J_ID), formas = (forma_[t].tem[0] || forma_[t].tem[1]) && !goleiro(p) && id > 1 && id < 23 && r8(SUBFASE) == 1;
-    if (!w[LINHA] && !w[AVANCO] && w[LARG] == 100 && w[COMPACTO] == 100 && !formas) return 0;
+    if (!w[LINHA] && !w[AVANCO] && w[LARG] == 100 && w[COMPACTO] == 100 && !formas && !fds_nota(p, N_COORDENA)) return 0;
     if (formas) {
         const int i = (id - 2) % 11; const double c = forma_[t].com; int a[2] = { 0, 0 }, b[2] = { 0, 0 };
         if (c < 1) lugar(cpu, t, i, 0, &a[0], &a[1]);
@@ -331,6 +398,7 @@ static int posto(CPUState *cpu) {       /* (jogador, &x, &z): lugar dele na form
     } else { func_override_call_original(cpu); x = s16(px); z = s16(pz); }
     if (w[COMPACTO] != 100) { int b = s16(0x80061E08u); x = b + (x - b) * 100 / w[COMPACTO]; }
     m = funcao <= 8 ? w[LINHA] * 2 : funcao <= 13 ? w[LINHA] + w[AVANCO] : w[AVANCO] * 2;   /* zaga, meio, ataque */
+    fds_efeito_posto(p, &x, &z);
     x += frente * m * 130;                                                                  /* 260 unidades = 1 m */
     w16(px, (uint16_t)entre(x, -0x32A0, 0x32A0));
     w16(pz, (uint16_t)entre(fds_pct(z, w[LARG]), -0x2070, 0x2070));
@@ -367,10 +435,14 @@ static void escolhe_pressao(void) {
     }
 }
 static int pensa(CPUState *cpu) {       /* a IA de um jogador; depois dela, quem pressiona troca de destino */
-    uint32_t p = cpu->gpr[4], b; int id = r8(p + J_ID);
-    if (!aperta || id > 22 || !(aperta >> id & 1)) return 0;
+    uint32_t p = cpu->gpr[4], b; int id = r8(p + J_ID), vai = id < 23 && (aperta >> id & 1); FdsEmp e = { 0 };
+    if (id > 22 || (!vai && !fds_nota(p, N_VISAO))) return 0;
+    if (!vai && fds_efeito_atraso(p)) { w16(p + J_APERTA, 0); w16(p + J_SEGURA, r16(p + 0x36E)); w8(p + 0x336, 0); return 1; }     /* o que o jogo faz nos quadros em que ele não pensa */
+    fds_efeito_pensa(&e, p);
     func_override_call_original(cpu);
-    if (r8(p + J_ACAO) != 7) return 1;                      /* só quem está correndo sem bola */
+    fds_nota_volta(&e);
+    if (!vai) fds_efeito_marca(p);
+    if (!vai || r8(p + J_ACAO) != 7) return 1;              /* só quem está correndo sem bola */
     b = fds_jog(r8(DONO));
     w16(p + 0x35A, r16(b + J_X)); w16(p + 0x35C, r16(b + J_Z));
     w8(p + 0x34B, 0x30);
@@ -380,38 +452,53 @@ static int pensa(CPUState *cpu) {       /* a IA de um jogador; depois dela, quem
 
 /* ---- goleiro ---- */
 static int sai_do_gol(CPUState *cpu) {  /* adversário com a bola: decide se o goleiro abafa */
-    uint32_t p = cpu->gpr[4], b; int dono = r8(DONO), gx = r8(p + J_LADO) ? 0x3320 : -0x3320, dx, dz, d;
-    if (v[GOL_SAIDA] == 100) return 0;
-    if (dono < 1 || dono > 22 || r8(fds_jog(dono) + J_LADO) == r8(p + J_LADO)) return v[GOL_SAIDA] == 0;
+    uint32_t p = cpu->gpr[4], b; int dono = r8(DONO), gx = r8(p + J_LADO) ? 0x3320 : -0x3320, dx, dz, d, sai = v[GOL_SAIDA], nota = fds_nota(p, N_UM_CONTRA_UM);
+    if (nota) sai = fds_pct(sai, nota < 75 ? 100 - (75 - nota) * 8 / 5 : 25 + nota);
+    if (sai == 100) return 0;
+    if (dono < 1 || dono > 22 || r8(fds_jog(dono) + J_LADO) == r8(p + J_LADO)) return sai == 0;
     b = fds_jog(dono); dx = s16(b + J_X) - gx; dz = s16(b + J_Z); d = raiz(dx * dx + dz * dz);
-    if (v[GOL_SAIDA] < 100) return d > 65 * v[GOL_SAIDA];   /* 25 m por 100% */
-    if (d > 1430 + (v[GOL_SAIDA] - 100) * 29) return 0;     /* 5,5 m, mais 11 m a cada 100% */
+    if (sai < 100) return d > 65 * sai;   /* 25 m por 100% */
+    if (d > 1430 + (sai - 100) * 29) return 0;     /* 5,5 m, mais 11 m a cada 100% */
     w16(p + J_SEGURA, r16(0x800758CEu + 2u * r8(p + J_CTRL)));
     return 1;
 }
 static int alcanca(CPUState *cpu) {     /* a bola está nas mãos dele? a1 = raio, de 64 a 256 conforme o lance */
-    cpu->gpr[5] = (uint32_t)fds_pct((int)cpu->gpr[5], v[GOL_ALCANCE]);
+    int nota = fds_nota(cpu->gpr[4], fds_efeito_cruzamento() ? N_GOL_CRUZA : N_ALCANCE), pct = nota ? v[GOL_ALCANCE] * (1000 + (nota - 75) * 10) / 1000 : v[GOL_ALCANCE];
+    cpu->gpr[5] = (uint32_t)fds_pct((int)cpu->gpr[5], pct);
     return 0;
 }
 static void demora(void) {              /* tabela do jogo: quanto cada nível de defesa antecipa a reação */
     static const int16_t era[8] = { -3, -2, -2, -1, -1, -1, 0, 0 };
     static int posta;
-    uint32_t t = 0x80139604u; int nova = v[GOL_DEMORA], n;
+    uint32_t t = 0x80139604u; int nova = v[GOL_DEMORA], n, d = r8(0x8007B843u);
+    if (d > 0 && d < 23) for (int i = 1; i < 23; i += 11) {          /* a tabela é uma só: vale para o goleiro que espera o chute */
+        uint32_t p = fds_jog(i); int nota = fds_nota(p, N_REFLEXOS);
+        if (nota && r8(p + J_LADO) != r8(fds_jog(d) + J_LADO)) nova += (int)lround((75 - nota) / 6.0);
+    }
     if (!nova && !posta) return;
-    for (int i = 0; i < 8; i++) { n = s16(t + 2 * i); if (n != era[i] && n != era[i] - posta) return; }
+    for (int i = 0; i < 8; i++) { n = era[i] - s16(t + 2 * i); if (!i) posta = n; if (n != posta || abs(n) > 60) return; }   /* a tabela dele, com ou sem o nosso desconto (um estado salvo traz o de antes) */
     for (int i = 0; i < 8; i++) w16(t + 2 * i, (uint16_t)(era[i] - nova));
     posta = nova;
+}
+
+/* Quem perde o tranco. Com as notas, a força decide na chance, e o resultado vale enquanto os dois estão encostados. */
+static uint32_t perde(uint32_t p, uint32_t q) {
+    static struct { uint32_t quadro, quem; } par[23][23]; const double fa = fds_efeito_corpo(p), fb = fds_efeito_corpo(q); int a = r8(p + J_ID), b = r8(q + J_ID); uint32_t agora = fds_quadro();
+    if (!fa || !fb || a > 22 || b > 22) return r8(q + 0x353) < r8(p + 0x353) - 2 ? q : p;
+    if (!par[a][b].quem || agora - par[a][b].quadro > 20) par[a][b].quem = fds_sorte(1000) < 1000 / (1 + exp((fb - fa) / 9.0)) ? q : p;
+    par[a][b].quadro = agora;
+    return par[a][b].quem;
 }
 
 /* ---- contato ---- a rotina original com o tamanho do corpo e o peso do tranco soltos */
 static void tranco(uint32_t p) {
     int t = v[TRANCO];
-    w8(p + 0x335, (uint8_t)(t ? entre(3 * t / 100, 1, 12) : 0));
+    w8(p + 0x335, (uint8_t)(t ? entre((3 * t * (int)(100 * fds_efeito_tranco(p)) / 100 + fds_sorte(100)) / 100, 1, 12) : 0));
     if (t > 100) w32(p + J_VEL, r32(p + J_VEL) * (1300 - t) / 1200);
 }
 static int esbarra(CPUState *cpu) {     /* (1 = só quem aparece na tela) */
     int so = cpu->gpr[4] & 255, r = fds_pct(144, v[CORPO]);
-    if (v[CORPO] == 100 && v[TRANCO] == 100) return 0;
+    if (v[CORPO] == 100 && v[TRANCO] == 100 && !fds_nota(fds_jog(2), N_FORCA)) return 0;
     for (int i = 1; i < 23; i++) { uint32_t p = fds_jog(i); if (r8(p + 0x335)) w8(p + 0x335, r8(p + 0x335) - 1); }
     for (int i = 1; i < 22; i++) {
         uint32_t p = fds_jog(i);
@@ -421,7 +508,7 @@ static int esbarra(CPUState *cpu) {     /* (1 = só quem aparece na tela) */
             if (!r8(q + 1) || (so && r8(q + 0x338))) continue;
             dx = s16(q + J_X) - s16(p + J_X); dz = s16(q + J_Z) - s16(p + J_Z); d = dx * dx + dz * dz;
             if (d > r * r) continue;
-            if (r8(p + J_LADO) != r8(q + J_LADO)) tranco(r8(q + 0x353) < r8(p + 0x353) - 2 ? q : p);
+            if (r8(p + J_LADO) != r8(q + J_LADO)) tranco(perde(p, q));
             d = raiz(d); e = (r - d) / 2 + 2;
             if (!d) dx = d = 1;
             mx = dx * e / d; mz = dz * e / d;
@@ -562,8 +649,14 @@ static int comando(const char *a, char *r, int cap) {
     if (!strncmp(a, "medidas", 7)) return medidas(a, r, cap);
     if (!strncmp(a, "mapa", 4)) return mapa(a, r, cap);
     if (!strncmp(a, "alvos", 5)) return alvos(a, r, cap);
+    if (!strcmp(a, "chutes")) {
+        int n = snprintf(r, cap, "[");
+        for (int i = 0; i < ec_n && n < cap - 16; i++) n += snprintf(r + n, cap - n, "%s%d", i ? "," : "", ec_z[i]);
+        ec_n = 0; return n + snprintf(r + n, cap - n, "]");
+    }
     if (!strncmp(a, "chute_ensaio ", 13)) {
-        if (fds_lista(a + 13, ec, 5) < 5 || !fds_bola_rola()) return snprintf(r, cap, "{\"erro\":\"x z forca altura alvo, com a bola rolando\"}");
+        ec[5] = 0;
+        if (fds_lista(a + 13, ec, 6) < 5 || !fds_bola_rola()) return snprintf(r, cap, "{\"erro\":\"x z forca altura alvo, com a bola rolando\"}");
         for (int i = 2; i < 23; i++) if (i != 12 && !r8(fds_jog(i) + J_LADO)) { ec_quem = i; break; }
         return snprintf(r, cap, "{\"jogador\":%d}", ec_quem);
     }

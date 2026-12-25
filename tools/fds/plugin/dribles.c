@@ -74,6 +74,8 @@ static int dif(int a, int b) { int d = (a - b) & 255; return d > 128 ? d - 256 :
 static int angulo(double x, double z) { return (int)floor(atan2(z, x) * 128 / 3.14159265358979 + .5) & 255; }
 static uint32_t atrib(uint32_t p) { return ATRIB + r8(p + J_TIME) * 0x120u + r8(p + J_VAGA) * 12u; }
 static int hab_drible(uint32_t p) { return r32(atrib(p) + 4) >> 20 & 7; }
+/* com as notas, as estrelas dizem quais dribles ele sabe; a execução é do drible técnico e enganar é da finta corporal */
+static int sabe(const Drible *d, uint32_t p) { int n = fds_nota(p, N_FINTAS); return n ? n >= 1 + d->dri * 4 / 7 : hab_drible(p) >= d->dri; }
 static int hab_defesa(uint32_t p) { return r32(atrib(p) + 8) & 7; }
 static uint32_t bola(void) { return psx_mod_read_word(0x80075710u); }
 
@@ -146,7 +148,7 @@ static int bate_gesto(const Drible *d, int c, int frente, int esp, int inteiro) 
 static int segurados(uint32_t p) { int c = r8(p + J_CTRL); return c < 4 ? (uint16_t)r16(0x8007583Cu + 8u * c) : 0; }
 static int apertados(uint32_t p) { int c = r8(p + J_CTRL); return c < 4 ? (uint16_t)r16(0x80075840u + 8u * c) : 0; }
 
-static int pode(const Drible *d, uint32_t p) { return fds_anim(d->anim) && hab_drible(p) >= d->dri && r32(p + J_VEL) * 100 >= d->vel_min * r8(p + 0x34D); }
+static int pode(const Drible *d, uint32_t p) { return fds_anim(d->anim) && sabe(d, p) && r32(p + J_VEL) * 100 >= d->vel_min * r8(p + 0x34D); }
 
 /* ---- roteiro ---- */
 static void anima(uint32_t p, int id, int q) {
@@ -173,7 +175,7 @@ static int reage(int id, uint32_t p, const Drible *d) {     /* marcadores à fre
         dx = r16(q + J_X) - r16(p + J_X); dz = r16(q + J_Z) - r16(p + J_Z);
         if (dx * dx + dz * dz > (double)d->d_raio * d->d_raio || abs(dif(angulo(dx, dz), f0)) > d->d_abre) continue;
         ativo[id].visto |= 1u << o;                         /* cada marcador é testado uma vez, quando entra no alcance */
-        chance = d->d_chance + 8 * (hab_drible(p) - hab_defesa(q));
+        chance = d->d_chance + (fds_nota(p, N_FINTA_CORPO) ? (int)(fds_nota_hoje(p, N_FINTA_CORPO) - fds_nota_hoje(q, N_CONTENCAO)) : 8 * (hab_drible(p) - hab_defesa(q)));
         int caiu = fds_sorte(100) < chance;
         fds_evento("marcador", "\"jogador\":%d,\"contra\":%d,\"caiu\":%d,\"chance\":%d", o, id, caiu, chance);
         if (!caiu) continue;
@@ -229,10 +231,12 @@ static int anda(CPUState *cpu, int id, uint32_t p) {        /* um passo do rotei
     { int seg = segurados(p) >> 12, cam = r8(0x800757E5u), nib = cam == 0 ? (seg << 1 & 15) | seg >> 3 : cam == 0x80 ? seg >> 1 | (seg << 3 & 8) : seg;
       int rumo = (f0 + d->sai * s) & 255, quer = nib ? r8(0x80137EB4u + (uint32_t)nib) : 255, dv = quer == 255 ? 0 : dif(quer, rumo);
       if (d->sai_livre) { if (dv > d->sai_livre) dv = d->sai_livre; if (dv < -d->sai_livre) dv = -d->sai_livre; rumo = (rumo + dv) & 255; }
+      int toque = d->toque, tec = (int)fds_nota_hoje(p, N_DRIBLE);
       vel = r8(p + 0x34D) * d->sai_vel / 100;
+      if (tec) { vel = (int)(vel * (.75 + .3 * tec / 99)); if (fds_sorte(100) < (75 - tec)) toque += 20 + fds_sorte(40); }      /* mal feito: sai mais lento, ou com a bola adiantada */
       w8(p + J_FRENTE, (uint8_t)rumo); w8(p + J_RUMO, (uint8_t)rumo); w32(p + J_VEL, vel); w8(p + 0x33E, (uint8_t)rumo);
       w16(b + J_Y, -0x20);
-      psx_mod_call_guest(cpu, 0x800C26F4u, cpu->gpr[31], p, (uint32_t)rumo, (uint32_t)(vel + d->toque), 0);
+      psx_mod_call_guest(cpu, 0x800C26F4u, cpu->gpr[31], p, (uint32_t)rumo, (uint32_t)(vel + toque), 0);
       w8(DONO, (uint8_t)id); w8(p + J_ESPELHO, 0);
       psx_mod_call_guest(cpu, 0x80027094u, cpu->gpr[31], p, 0x92, 0, 0);
       psx_mod_call_guest(cpu, 0x800C2954u, cpu->gpr[31], 0, 0, 0, 0); }

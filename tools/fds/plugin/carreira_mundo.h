@@ -99,6 +99,7 @@ typedef struct { int16_t clube, pos, pts, j, v, e, d, gp, gc; } Posicao;
 int cm_regras(void);                                                    /* carreira_regras.c: lê cfg do pacote; 0 = o projeto não tem carreira */
 void cm_padrao(void);                                                   /* zera cfg e põe os valores padrão */
 int cm_novo(Mundo *m, const uint8_t *dados, uint32_t tam, int usuario, uint32_t semente);     /* 0 = arquivo inválido */
+void cm_notas(const uint8_t *dados, uint32_t tam);     /* notas de carreira do cadastro; `dados` fica em uso */
 int cm_clubes(const uint8_t *dados, uint32_t tam, Clube *c, int max);  /* só a lista, para a tela de escolha */
 enum { PASSOU, TEM_JOGO, PARE, ACABOU_TEMPORADA };
 int cm_dia(Mundo *m);                                                   /* vive um dia */

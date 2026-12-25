@@ -768,7 +768,7 @@ static void carrega(void) {
     if (pt) return;                     /* no meio de uma partida: as regras novas entram quando a tela abrir */
     fecha_tudo(); tem = 0; bt_abre = 0; free(dados); dados = NULL;
     if (!s || !cm_regras()) { sujo = 0; return; }
-    dados = fds_le(fds_txt(s, "dados", "carreira.bin"), &ndados); if (!dados) { fds_erro("carreira: falta carreira.bin no pacote"); return; }
+    dados = fds_le(fds_txt(s, "dados", "carreira.bin"), &ndados); cm_notas(dados, dados ? ndados : 0); if (!dados) { fds_erro("carreira: falta carreira.bin no pacote"); return; }
     retro = !strcmp(fds_txt(s, "visual", ""), "retro"); letra_[0] = fds_num(s, "letra", 0); letra_[1] = fds_num(s, "letra_titulo", 1);
     b = fds_txt(s, "botao", ""); { static const struct { const char *n; int b; } n[] = { { "select", B_SELECT }, { "l1", B_L1 }, { "r1", B_R1 }, { "l2", B_L2 }, { "r2", B_R2 }, { "triangulo", B_TRI }, { "quadrado", B_QUAD } }; for (int i = 0; i < 7; i++) if (!strcmp(n[i].n, b)) bt_abre = n[i].b; }
     if (!tela_fonte(0, "fontes/normal.ttf") | !tela_fonte(1, "fontes/forte.ttf")) { fds_erro("carreira: falta a letra no pacote"); return; }

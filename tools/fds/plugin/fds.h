@@ -113,7 +113,7 @@ typedef struct {
     void (*zera)(void);                 /* jogo reiniciado */
     int (*comando)(const char *arg, char *resp, int cap);      /* pedido do Studio; 0 = não é dele */
 } FdsModulo;
-extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens, fds_blocos, fds_rostos, fds_dribles, fds_cameras, fds_menus, fds_audio, fds_carreira, fds_estadios, fds_movimento, fds_clubes;
+extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens, fds_blocos, fds_rostos, fds_dribles, fds_cameras, fds_menus, fds_audio, fds_carreira, fds_estadios, fds_movimento, fds_clubes, fds_atributos, fds_efeitos, fds_frente;
 
 /* ---- animações (blocos.c) ---- 0 a 203 do jogo; 204 em diante, as novas do projeto */
 uint32_t fds_anim(int id);              /* lista de quadros, ou 0 se não existe */
@@ -129,8 +129,45 @@ uint32_t fds_quadro(void);               /* quadros desde que o jogo abriu */
 int fds_camera_giro(void);              /* cameras.c: quanto a vista está girada, em 1/256 de volta */
 int fds_dribla(CPUState *cpu, uint32_t ficha);   /* dribles.c: 1 = o passo deste jogador já foi feito */
 
+/* ---- notas de 1 a 99 (atributos.c) ---- na ordem do pacote (attribute-types.ts) */
+enum { N_VELOCIDADE, N_ACELERA, N_AGILIDADE, N_EQUILIBRIO, N_FORCA, N_IMPULSAO, N_RESISTENCIA, N_RECUPERA, N_MOBILIDADE, N_DURABILIDADE,
+       N_DOMINIO, N_CONDUCAO, N_COND_VEL, N_DRIBLE, N_FINTA_CORPO, N_SOB_CONTATO, N_PROTECAO, N_PE_RUIM, N_AEREO, N_FINTAS,
+       N_PASSE, N_PASSE_LONGO, N_ENFIADA, N_CRUZA, N_PASSE_1A, N_DOSAGEM, N_EFEITO,
+       N_FINALIZA, N_CHUTE_LONGE, N_POTENCIA, N_FINALIZA_1A, N_VOLEIO, N_CABECEIO, N_FALTA, N_PENALTI,
+       N_DESARME, N_CARRINHO, N_INTERCEPTA, N_BLOQUEIO, N_MARCACAO, N_CONTENCAO, N_DESARME_AR, N_DISCIPLINA,
+       N_POS_OF, N_POS_DEF, N_MOVIMENTA, N_VISAO, N_ANTECIPA, N_DECISAO, N_COORDENA, N_ADAPTA,
+       N_REACAO, N_COMPOSTURA, N_CONCENTRA, N_CONSISTENCIA, N_RESILIENCIA, N_LIDERANCA,
+       N_REFLEXOS, N_GOL_POS, N_ALCANCE, N_ENCAIXE, N_REBOTE, N_GOL_CRUZA, N_UM_CONTRA_UM, N_GOL_MAOS, N_GOL_PES,
+       N_POTENCIAL, N_APRENDE, N_PROFISSIONAL, N_RECUPERA_JOGO, N_TOTAL };
+int fds_nota(uint32_t ficha, int nota);        /* 0 = as notas estão desligadas, ou não é nota dele */
+double fds_nota_hoje(uint32_t ficha, int nota);        /* com a forma e a confiança do momento */
+/* Atributo do jogo que vale outra nota durante um lance. Vários por vez, e um lance dentro do outro: cada um desfaz o seu. */
+typedef struct { uint32_t a, era[2], m[2]; } FdsEmp;
+void fds_nota_troca(FdsEmp *e, uint32_t ficha, int no_lugar_de, double nota);
+void fds_nota_volta(FdsEmp *e);
+const uint8_t *fds_notas_linha(int time, int i);        /* as do pacote para o i-ésimo do elenco, ou NULL */
+int fds_nota_cansa(uint32_t ficha, int gasto); /* centésimos do fôlego que este passo gasta */
+void fds_moral(uint32_t ficha, double quanto); /* mexe na confiança; a resiliência decide quanto */
+
+/* ---- o que as notas mudam (efeitos.c) ---- */
+void fds_efeito_lance(FdsEmp *e, uint32_t ficha, int acao);    /* antes do passo do jogador; desfazer com fds_nota_volta */
+void fds_efeito_passo(CPUState *cpu, uint32_t ficha, int gasto);        /* depois dele */
+void fds_efeito_toque(uint32_t ficha, int acao, int passe, int chute, int *direcao, int *forca);        /* a bola vai sair do pé */
+void fds_efeito_pensa(FdsEmp *e, uint32_t ficha);              /* antes de a IA decidir */
+void fds_efeito_posto(uint32_t ficha, int *x, int *z);         /* lugar na formação */
+double fds_efeito_tranco(uint32_t ficha);      /* quantas vezes o desequilíbrio de sempre */
+double fds_efeito_corpo(uint32_t ficha);       /* força na disputa de corpo; 0 = sem notas */
+double fds_efeito_falta(uint32_t ficha);       /* quantas vezes a chance de falta de sempre */
+int fds_efeito_cruzamento(void);        /* a bola no ar é de cruzamento */
+void fds_efeito_conduz(uint32_t ficha, int acao, int *direcao, int *forca);
+void fds_efeito_marca(uint32_t ficha);
+int fds_efeito_atraso(uint32_t ficha);         /* 1 = o computador não decide neste quadro */
+int fds_efeito_larga(CPUState *cpu);            /* sorteio do goleiro que pode largar a bola na mão */
+int fds_efeito_interno(void);                  /* este toque foi pedido pelo próprio módulo */
+
 int fds_ritmo(uint32_t ficha);          /* movimento.c: quantas vezes o passo deste jogador roda agora */
 void fds_momentos(CPUState *cpu, uint32_t ficha, int animacao, int quadro);  /* depois do passo; o que era antes dele */
+void fds_anim_toque(uint32_t p);         /* a bola saiu do pé dele, ou chegou nele, no quadro de agora */
 void fds_acao(const char *a);           /* menus.c: "som 5 ; abrir placar" */
 int fds_menus_controle(int c, uint32_t ficha);
 void fds_menus_sons(CPUState *cpu);
@@ -139,6 +176,12 @@ void fds_som(int n);                     /* som do jogo, na próxima leitura do 
 void fds_aperta(int botao);             /* aperta um botão por alguns quadros (0 a 15, na ordem do controle do PS1) */
 void fds_segue(void);                   /* passa sozinho pelas telas do jogo até a bola rolar ou o menu principal */
 int fds_seguindo(void);
+int fds_nome_time(int t, char *o, int cap);     /* o do projeto ou o do jogo; devolve o tamanho */
+int *fds_menus_variavel(const char *nome);      /* cria se faltar */
+void fds_frente_escolha(const char *depois);    /* frente.c: escolha dos dois times; depois abre esta tela */
+void fds_frente_elenco(int a, int b);   /* elenco e ficha dos jogadores; b = o outro time, ou -1 */
+int fds_frente_ocupa(void);
+int fds_frente_controle(uint16_t v, uint16_t novo, int porta);
 int fds_carreira_abre(void);
 int fds_carreira_ocupa(void);           /* a tela é da carreira: menus.c não desenha */
 int fds_carreira_controle(int c, uint16_t v, uint16_t novo, int livre);
@@ -150,7 +193,8 @@ void fds_estadio_carrega(CPUState *cpu, int comeca);         /* imagens.c: o jog
 void fds_estadio_textura(int x, int y, int w, int h);        /* imagens.c: o jogo escreveu na memória de vídeo */
 const char *fds_nome_estadio(int original);     /* estadios.c: o do projeto que vai no lugar deste, ou NULL */
 const char *fds_nome_clube(int vaga);   /* clubes.c: nome no projeto, ou NULL */
-typedef struct { const char *sigla; uint32_t cor1, cor2; int forca, img; } FdsClube;   /* cores 0xRRGGBBAA; img de tela_imagem ou -1 */
+typedef struct { const char *sigla; uint32_t cor1, cor2; int forca, img;       /* cores 0xRRGGBBAA; img de tela_imagem ou -1 */
+    const char *curto, *pais, *liga; int ata, mei, def, vaga; const FdsSec *sec; } FdsClube;        /* vaga = a principal; sec = [clube], NULL no time original */
 const FdsClube *fds_clube(int vaga);    /* o que as telas mostram do time; nunca NULL */
 void fds_audio_ouve(const char *tipo, const char *campos);
 void fds_audio_no_jogo(CPUState *cpu);

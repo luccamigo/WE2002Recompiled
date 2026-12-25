@@ -21,6 +21,25 @@ static double azar(Mundo *m) { return sorte(m, 1000003) / 1000003.0; }
 static int arred(Mundo *m, double v) { double f = floor(v); return (int)f + (azar(m) < v - f); }     /* na média, exato */
 static void embaralha(Mundo *m, int16_t *v, int n) { for (int i = n - 1; i > 0; i--) { int k = sorte(m, i + 1); int16_t t = v[i]; v[i] = v[k]; v[k] = t; } }
 
+/* ---- notas de carreira ---- bytes 94 e 95 de cada jogador em carreira.bin, quatro notas de 1 a 15 (0 = sem nota, nada muda).
+ * Não vão para o arquivo salvo: são do cadastro. Quem subiu da base não tem. */
+static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+static const uint8_t *cadastro; static int ncad;
+void cm_notas(const uint8_t *d, uint32_t tam) {
+    cadastro = NULL; ncad = 0;
+    if (!d || tam < 16 || le32(d + 8) > MAXC || le32(d + 12) > MAXJ || tam < 16 + 192 * le32(d + 8) + 96 * le32(d + 12)) return;
+    cadastro = d + 16 + 192 * le32(d + 8); ncad = (int)le32(d + 12);
+}
+enum { DURA, APRENDE, PROFI, DESCANSA };
+static double nota_de(const Mundo *m, const Jogador *j, int qual) {    /* -1 a 1; 0 é a nota 50 */
+    int i = (int)(j - m->j), n;
+    if (!ncad || j->formado >= 0) return 0;
+    if (i >= ncad || strncmp(j->nome, (const char *)cadastro + 96 * i, 27)) for (i = 0; i < ncad && strncmp(j->nome, (const char *)cadastro + 96 * i, 27); i++) ;
+    if (i >= ncad) return 0;
+    n = cadastro[96 * i + 94 + qual / 2] >> (qual & 1 ? 4 : 0) & 15;
+    return n ? (n - 8) / 7.0 : 0;
+}
+
 /* ---- datas ---- dias corridos desde 1/3/2000 */
 static int corridos(int d, int me, int a) { a -= me <= 2; me = (me + 9) % 12; return 365 * a + a / 4 - a / 100 + a / 400 + (me * 306 + 5) / 10 + d - 1 - 730485; }
 static void de_corridos(int n, int *d, int *me, int *a) {
@@ -174,7 +193,6 @@ static void completa(Mundo *m, int c) {         /* todo clube precisa de 23 e de
 }
 
 /* ---- arquivo de dados ---- "FDSK", versão, clubes, jogadores; registros de 192 e 96 bytes */
-static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 static uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
 int cm_clubes(const uint8_t *d, uint32_t tam, Clube *c, int max) {
     int n, j;
@@ -290,7 +308,7 @@ static void monta_temporada(Mundo *m, int primeira) {
 }
 
 int cm_novo(Mundo *m, const uint8_t *d, uint32_t tam, int usuario, uint32_t semente) {
-    memset(m, 0, sizeof *m); m->nc = cm_clubes(d, tam, m->c, MAXC);
+    cm_notas(d, tam); memset(m, 0, sizeof *m); m->nc = cm_clubes(d, tam, m->c, MAXC);
     if (!m->nc) return 0;
     memcpy(m->magica, "FDSCAR2", 8); m->tam = sizeof *m; m->sorte = semente ? semente : 1; snprintf(m->projeto, sizeof m->projeto, "%s", cfg.id);
     m->nj = (int)le32(d + 12); m->ano = CV(ano_inicial); m->base = comeco(m->ano); m->usuario = usuario < 0 || usuario >= m->nc ? -1 : usuario; m->pend = -1; m->confianca = CV(confianca_inicial); m->temporada = 1;
@@ -467,7 +485,7 @@ static void aplica(Mundo *m, int gi, const Sumula *s) {
                 j->jogos++; j->cjogos++; j->nota = (uint16_t)(j->nota + lim(n, 30, 100));
                 j->fisico = (uint8_t)lim(j->fisico - arred(m, (14 + azar(m) * 10) * CV(cansaco) / 100), 20, 100);
                 j->moral = (uint8_t)lim(j->moral + (r == 2 ? CV(moral_vitoria) : r == 0 ? -CV(moral_derrota) : 0), 5, 100);
-                if (azar(m) < .011 * CV(lesoes) / 100 * (1 + (100 - j->fisico) / 60.0)) {
+                if (azar(m) < .011 * (1 - .5 * nota_de(m, j, DURA)) * CV(lesoes) / 100 * (1 + (100 - j->fisico) / 60.0)) {
                     int d = 4 + (int)(azar(m) * azar(m) * 90); j->lesao = (int16_t)d;
                     if (u) { cm_noticia(m, 6, "%s se machucou e fica %d dias fora.", j->nome, d); acontece(m, R_LESAO); }
                 }
@@ -654,11 +672,11 @@ static void mercado_do_dia(Mundo *m) {
 /* ---- passagem do tempo ---- */
 static void evolui(Mundo *m) {          /* uma vez por mês */
     for (int i = 0; i < m->nj; i++) {
-        Jogador *j = &m->j[i]; int id, novo; double d = 0; if (!j->vive) continue;
-        id = cm_idade(m, j);
-        if (id < CV(auge_inicio)) d = (j->pot - j->nivel) * .021 * (1 + j->jogos * .012 * CV(peso_minutos) / 100) * CV(crescimento) / 100;
-        else if (id > CV(auge_fim)) d = -(1.1 + (id - CV(auge_fim)) * .55) * CV(queda) / 100;
-        d += (azar(m) - .5) * 5 * CV(acaso_evolucao) / 100; if (d > 0 && j->nivel >= j->pot) d *= .3;
+        Jogador *j = &m->j[i]; int id, novo; double d = 0, profi; if (!j->vive) continue;
+        id = cm_idade(m, j); profi = nota_de(m, j, PROFI);
+        if (id < CV(auge_inicio)) d = (1 + .4 * nota_de(m, j, APRENDE) + .15 * profi) * (j->pot - j->nivel) * .021 * (1 + j->jogos * .012 * CV(peso_minutos) / 100) * CV(crescimento) / 100;
+        else if (id > CV(auge_fim)) d = -(1 - .35 * profi) * (1.1 + (id - CV(auge_fim)) * .55) * CV(queda) / 100;
+        d += (azar(m) - .5) * 5 * (1 - .4 * profi) * CV(acaso_evolucao) / 100; if (d > 0 && j->nivel >= j->pot) d *= .3;
         novo = lim(j->nivel + arred(m, d), 80, 990); d = novo - j->nivel; j->nivel = (uint16_t)novo;
         for (int k = 0; k < NAT; k++) { double x = d * .13; if (id > CV(auge_fim) && (k == 4 || k == 5 || k == 2)) x *= 1.8; else if (id > CV(auge_fim) && (k == 11 || k == 10)) x *= .4; j->at[k] = (uint8_t)lim(j->at[k] + arred(m, x), 0, 127); }
     }
@@ -701,7 +719,7 @@ int cm_dia(Mundo *m) {
     for (int i = 0; i < m->ng; i++) if (m->g[i].dia <= m->dia) { if (!m->g[i].feito) cm_simula(m, i); if (m->g[i].dia == m->dia) fez[m->g[i].comp] = 1; }
     for (int k = 0; k < cfg.ncomp; k++) { if (fez[k]) anda_comp(m, k); tudo &= m->ec[k].acabou; }
     mercado_do_dia(m); numera(m);
-    for (int i = 0; i < m->nj; i++) { Jogador *j = &m->j[i]; if (!j->vive) continue; j->fisico = (uint8_t)lim(j->fisico + 5, 0, 100); if (j->lesao > 0 && !--j->lesao && USU(m, j->clube)) cm_noticia(m, 6, "%s est\xC3\xA1 recuperado.", j->nome); if (j->moral > 60 && !sorte(m, 14)) j->moral--; else if (j->moral < 60 && !sorte(m, 10)) j->moral++; }
+    for (int i = 0; i < m->nj; i++) { Jogador *j = &m->j[i]; if (!j->vive) continue; { double q = nota_de(m, j, DESCANSA); j->fisico = (uint8_t)lim(j->fisico + 5 + (q ? arred(m, 2 * q) : 0), 0, 100); } if (j->lesao > 0 && !--j->lesao && USU(m, j->clube)) cm_noticia(m, 6, "%s est\xC3\xA1 recuperado.", j->nome); if (j->moral > 60 && !sorte(m, 14)) j->moral--; else if (j->moral < 60 && !sorte(m, 10)) j->moral++; }
     cm_data(m, m->dia, &d, &me0, NULL, &sem); m->dia++; cm_data(m, m->dia, &d, &me1, NULL, NULL);
     if (sem == 6) acontece(m, R_SEMANA);
     if (me0 != me1) { fecha_mes(m); memset(&m->mes, 0, sizeof m->mes); if (m->usuario < 0) convida(m); }
