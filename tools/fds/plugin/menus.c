@@ -82,6 +82,7 @@ static int numero(const char *n, size_t t, int *v) {
     if (E("num_time_b")) return *v = r8(TIMES + 1), 1;
     if (E("em_carreira")) return *v = fds_carreira_competicao() >= 0, 1;
     if (E("nativo")) return *v = fds_nativo_nossa(), 1;
+    if (t > 4 && !memcmp(n, "est_", 4) && jogo && fds_estatistica(n + 4, t - 4, v)) return 1;
     if (E("repeticao")) return *v = jogo && r8(FASE) == 6 && r8(SUBFASE) == 11, 1;
     if (E("em_partida")) return *v = jogo && r8(FASE) == 6, 1;
     if (E("camera_atual")) return *v = fds_camera_atual(), 1;
@@ -157,6 +158,7 @@ static const char *monta(const char *s, char *o, int cap) {
                 if (*h == 't') nome_time(v, d, sizeof d); else if (*h == 's') snprintf(d, sizeof d, "%s", fds_clube(v)->sigla); else snprintf(d, sizeof d, "%d", fds_clube(v)->forca);
                 for (int i = 0; d[i] && n < cap - 1; i++) o[n++] = d[i];
             }
+            else if (t == 4 && !memcmp(h, "xg_", 3)) { numero(h[3] == 'a' ? "est_xg_a" : "est_xg_b", 8, &v); snprintf(c, sizeof c, "%d,%02d", v / 100, v % 100); for (int i = 0; c[i] && n < cap - 1; i++) o[n++] = c[i]; }
             else { numero(h, t, &v); snprintf(c, sizeof c, "%d", v); for (int i = 0; c[i] && n < cap - 1; i++) o[n++] = c[i]; }
             s = f + 1; continue;
         }
@@ -437,7 +439,12 @@ int fds_menus_controle(int c, uint32_t h) {
 static void dispara(int q);
 static int no_fim;
 int fds_menus_no_fim(void) { return no_fim; }
-void fds_menus_apito(int fim) { no_fim = fim; dispara(fim ? FIM : INTERVALO); }
+/* Na partida que saiu do nosso menu, a tela do apito espera a cena do jogo: os jogadores deixam o campo e a imagem escurece.
+ * nativo.c avisa quando ela acaba. */
+static int pendente; static uint32_t pende_q;
+int fds_menus_espera(void) { return pendente > 0; }
+void fds_menus_cena_acabou(void) { const int q = pendente; pendente = 0; if (q) dispara(q == 2 ? FIM : INTERVALO); }
+void fds_menus_apito(int fim) { no_fim = fim; pendente = 1 + (fim != 0); pende_q = fds_quadro(); if (!fds_nativo_nossa()) fds_menus_cena_acabou(); }
 void fds_menus_sons(CPUState *cpu) {
     while (nsom) psx_mod_call_guest(cpu, 0x80037000u, cpu->gpr[31], (uint32_t)sons[--nsom], 0, 0, 0); }
 
@@ -585,11 +592,12 @@ static void desenha_item(Item *i, int foco) {
 }
 static void desenha(void) {
     static int vazia = 1; int alguma = 0, conv, av; Tela *t;
-    const int capa = fds_nativo_cobre(); int forca[4], de[4], algum_f = 0; const int faixa = fds_faixa_ativa();
+    int ntempo = 0; const int capa = fds_nativo_cobre(); int forca[4], de[4], algum_f = 0; const int faixa = fds_faixa_ativa();
     if (fds_carreira_ocupa() || fds_frente_ocupa()) { vazia = 0; return; }
     conv = !npilha && fds_carreira_convida(); av = fds_tatica_aviso() && fds_partida();
     for (int i = 0; i < ntela; i++) { float alvo = (float)vista(&tela[i]), p = tela[i].dur > 0 && tela[i].trans ? 1000.f / 60 / (float)tela[i].dur : 1; t = &tela[i];
         t->ani = t->ani < alvo ? (t->ani + p > 1 ? 1 : t->ani + p) : t->ani > alvo ? (t->ani - p < 0 ? 0 : t->ani - p) : t->ani; alguma |= t->ani > 0; }
+    if (fds_nativo_nossa()) for (int i = 0; i < npilha; i++) ntempo |= pilha[i]->quando == INTERVALO || pilha[i]->quando == FIM;
     for (int c = 0; c < 4; c++) algum_f |= forca[c] = fds_partida() && !faixa ? fds_passe_forca(c, &de[c]) : 0;
     algum_f |= faixa;
     if (!alguma && !conv && !capa && !av && !algum_f && vazia) return;
@@ -606,6 +614,7 @@ static void desenha(void) {
         for (int i = 0; i < ntela; i++) { int o = tela[i].ordem + (tela[i].captura ? 1 << 24 : 0); if (tela[i].ani > 0 && o > feita && (!m || o < m->ordem + (m->captura ? 1 << 24 : 0))) m = &tela[i]; }
         if (!m) break;
         feita = m->ordem + (m->captura ? 1 << 24 : 0);
+        if (m->quando == PARTIDA && ntempo) continue;      /* a tela do intervalo e a do fim já trazem o placar */
         if (capa && m->quando == PARTIDA) continue;        /* saindo: o placar não fica por cima da capa */
         e = m->ani; r = (1 - e) * (1 - e) * (1 - e);            /* chega rápido e assenta */
         switch (m->trans) {
@@ -627,7 +636,7 @@ static void desenha(void) {
 
 /* ---- quando abrir ---- */
 int fds_menus_tem_antes(void) { for (int i = 0; i < ntela; i++) if (tela[i].quando == ANTES) return 1; return 0; }
-int fds_menus_abre_fim(void) { no_fim = 1; dispara(FIM); return npilha > 0; }
+int fds_menus_abre_fim(void) { no_fim = 1; pendente = 0; dispara(FIM); return npilha > 0; }
 static void dispara(int q) { for (int i = 0; i < ntela; i++) if (tela[i].quando == q) abre(&tela[i]); }
 static int aperta(const PSXModPadFrame *e, PSXModPadOutput *s) { (void)e; if (aperta_n < 1 || aperta_b < 0) return 0; s->buttons &= (uint16_t)~(1u << aperta_b); return 1; }
 static void anda_botao(void) {           /* aperta por quem joga: ações "aperta" e "seguir", e a volta da carreira ao menu */
@@ -648,6 +657,9 @@ static void quadro(void) {
     static int menu, part, gols, leva, meio;
     int m, p, g, trava_ = 0;
     anda_botao();
+    if (pendente && fds_quadro() - pende_q > 30) {      /* a cena foi embora sem avisar: nada fica para trás */
+        if (r8(FASE) != 6 || r8(SUBFASE) != 10) pendente = 0; else if (fds_quadro() - pende_q > 60 * 40) fds_menus_cena_acabou();
+    }
     if (!ntela) { desenha(); return; }
     m = fds_no_menu() && !fds_pilotando(); p = fds_partida() && r8(FASE) == 6 && r32(RELOGIO) > 0; g = p ? r8(GOLS) + r8(GOLS + 1) : 0;
     { static int antes; const int a = fds_nativo_antes(); if (a && !npilha && !fds_frente_ocupa()) dispara(ANTES); if (!a && antes) for (int i = 0; i < ntela; i++) if (tela[i].quando == ANTES) fecha(&tela[i]); antes = a; }
@@ -681,7 +693,7 @@ static void quadro(void) {
     desenha();
 }
 void fds_som(int n) { som(n); }
-void fds_segue(void) { fecha_pilha(); if (fds_nativo_nossa()) fds_nativo_segue(2); else segue = 60 * 40; }
+void fds_segue(void) { pendente = 0; fecha_pilha(); if (fds_nativo_nossa()) fds_nativo_segue(2); else segue = 60 * 40; }
 void fds_aperta(int botao) { aperta_b = botao; aperta_n = 5; }
 int fds_seguindo(void) { return segue > 0; }
 int fds_menu_aberto(void) { return npilha > 0; }
@@ -724,7 +736,7 @@ static int lista_desenho(CPUState *cpu) {   /* GsDrawOt */
     }
     return 0;
 }
-static void zera(void) { for (int i = 0; i < ntela; i++) tela[i].aberta = 0; npilha = 0; segurei = passou = segue = 0; nsom = 0; memset(cru, 0, sizeof cru); memset(preso, 0, sizeof preso); if (ntela) tela_liga(); }
+static void zera(void) { for (int i = 0; i < ntela; i++) tela[i].aberta = 0; npilha = 0; segurei = passou = segue = pendente = 0; nsom = 0; memset(cru, 0, sizeof cru); memset(preso, 0, sizeof preso); if (ntela) tela_liga(); }
 
 static int comando(const char *a, char *r, int cap) {
     if (!strcmp(a, "telas")) {

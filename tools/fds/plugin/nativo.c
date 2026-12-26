@@ -263,6 +263,8 @@ static int estatistica(CPUState *cpu) { /* 8014CFC0: o quadro de estatísticas e
     if (!fds_nativo_nossa()) return 0;
     w8(0x80075790u, 1);
     if (!(g(cpu, 0x800345D8u, 0x20, 0, 0) & 0xff)) return 1;
+    if (fds_menus_espera()) fds_menus_cena_acabou();   /* o campo esvaziou: agora entra a nossa tela */
+    if (fds_menu_aberto() || fds_frente_ocupa()) return 1;
     if (b <= 2) { w8(0x80139B77u, 3); w8(0x80139B79u, 0); w16(0x80075914u, 0); g(cpu, 0x8001B2BCu, 0, 0, 0); return 1; }
     if (r8(PARADA) == 1) return 1;
     w8(0x80139BA4u, 0);

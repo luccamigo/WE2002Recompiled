@@ -197,19 +197,69 @@ static void curva(uint32_t p, int c) {
 }
 /* ---- resposta ---- no jogo original, com a bola adiantada, chute, passe e curva esperam o próximo toque, às vezes por mais de meio segundo.
  * Aqui, depois que o botão solta, a bola perde força para ele chegar logo nela; e o giro e a preparação do lance andam um pouco mais depressa.
- * E um botão apertado cedo demais, no fim de um domínio ou de um drible, vale assim que ele pode agir. */
-enum { ESPERA = 9 };                    /* passos de jogo que um botão adiantado espera: 0,3 segundo */
-static struct { int bt, resta, id, sobra, preso, freou; } cedo[4];
-static int chutando(int a) { return a == 4 || a == 5 || a == 6 || a == 8; }
-static void adiantado(uint32_t p, int c) {
-    int id = r8(p + J_ID), a = r8(p + J_ACAO), ap = aperta(c) & 0xF0; uint32_t h = 0x8007583Cu + 8u * (uint32_t)c;
-    if (!rolando() || sem_pressa || cedo[c].id != id) { cedo[c].resta = 0; cedo[c].id = id; }
-    if (!rolando() || sem_pressa || id == 1 || id == 12) return;
-    if (ap) { cedo[c].resta = 0; if (r8(DONO) == id && a > 3 && !chutando(a)) { cedo[c].bt = ap; cedo[c].resta = ESPERA; } return; }
-    if (!cedo[c].resta) return;
-    cedo[c].resta--;
-    if (r8(DONO) == id && a <= 3) { w16(h + 4, aperta(c) | cedo[c].bt); cedo[c].resta = 0; adiantados++; }
+ * E um botão apertado cedo demais, com a bola ainda a caminho, no fim de um domínio ou de um drible, vale assim que ele pode agir:
+ * na direção pedida na hora do aperto e com a força de quanto tempo o botão ficou apertado. */
+enum { ESPERA = 9, VINDO = 90, CHEGOU = 30 };   /* passos de jogo que um botão adiantado espera: 0,3 segundo; 3 com a bola a caminho; 1 depois que ela chega */
+static struct { int bt, resta, id, sobra, preso, freou, mod, dir, seg, solto, vem; } cedo[4];
+static struct { int bt, mod, seg, n, dir, id, foi, onde, era; } vale_[4];       /* o lance que saiu do botão adiantado: segura o botão e a direção por ele */
+static int sem_cedo;
+int fds_cedo_vem(uint32_t p) {
+    int u = r8(0x8007B840u);
+    return !r8(DONO) && !sem_cedo && rolando() && (r8(p + J_ACAO) == 0x0B || (u > 0 && u < 23 && r8(fds_jog(u) + J_LADO) == r8(p + J_LADO)));
 }
+static int espera_bola(int c) { return (cedo[c].resta && cedo[c].bt) || fds_drible_pedido(c); }
+static int chutando(int a) { return a == 4 || a == 5 || a == 6 || a == 8; }
+static int batendo(int a) { return chutando(a) || (a >= 0x22 && a <= 0x2A); }     /* com as finalizações de primeira */
+static int adiantado(uint32_t p, int c) {       /* 1 = o botão adiantado saiu agora */
+    int id = r8(p + J_ID), a = r8(p + J_ACAO), ap = aperta(c) & 0xF0, s = segura(c), dono = r8(DONO), vem, bt, q; uint32_t h = 0x8007583Cu + 8u * (uint32_t)c;
+    if (cedo[c].id != id) { if (!cedo[c].vem) cedo[c].resta = 0; cedo[c].id = id; }     /* o controle passou para quem vai receber: o pedido vai junto */
+    if (!rolando() || sem_pressa || id == 1 || id == 12) { cedo[c].resta = 0; return 0; }
+    vem = fds_cedo_vem(p);
+    if (ap) {
+        cedo[c].resta = 0; vale_[c].n = 0;
+        if (vem || (dono == id && a > 3 && !chutando(a))) {
+            cedo[c].bt = ap & B_O ? B_O : ap & B_QUAD ? B_QUAD : ap & B_X ? B_X : B_TRI; cedo[c].resta = vem ? VINDO : ESPERA; cedo[c].vem = vem;
+            cedo[c].mod = s & (B_L1 | B_R1); cedo[c].dir = quer(c); cedo[c].seg = 1; cedo[c].solto = 0;
+        }
+        return 0;
+    }
+    if (!cedo[c].resta) return 0;
+    bt = cedo[c].bt;
+    if (!cedo[c].solto && (s & bt)) { cedo[c].seg++; cedo[c].mod |= s & (B_L1 | B_R1); if ((q = quer(c)) >= 0) cedo[c].dir = q; } else cedo[c].solto = 1;
+    if (dono && dono != id && r8(fds_jog(dono) + J_LADO) != r8(p + J_LADO)) { cedo[c].resta = 0; return 0; }     /* perdeu a bola */
+    if (batendo(a)) {                   /* o jogo já vai atender de primeira: falta só guardar a direção até a bola sair */
+        cedo[c].resta = 0; if (cedo[c].dir < 0) return 0;
+        vale_[c].bt = bt; vale_[c].mod = vale_[c].seg = 0; vale_[c].dir = cedo[c].dir; vale_[c].id = id; vale_[c].n = VINDO; vale_[c].foi = 1; adiantados++;
+        fds_evento("adiantado", "\"jogador\":%d,\"botao\":%d,\"direcao\":%d,\"segurou\":%d,\"vinha\":%d,\"primeira\":1", id, bt, cedo[c].dir, cedo[c].seg, cedo[c].vem);
+        return 0;
+    }
+    if (dono == id && cedo[c].resta > CHEGOU) cedo[c].resta = CHEGOU;
+    cedo[c].resta--;
+    if (dono != id || a > 3 || lance[id].e || fds_driblando(id)) return 0;
+    if (!cedo[c].solto && cedo[c].seg < CHEIO && (bt == B_X || bt == B_TRI)) {       /* ainda segurando: continua enchendo a barra */
+        if (a > 2) return 0;
+        memset(&passe[c], 0, sizeof passe[c]); passe[c].n = passe[c].apertado = cedo[c].seg; passe[c].id = id; passe[c].bt = bt; passe[c].l1 = cedo[c].mod & B_L1;
+        cedo[c].resta = 0; return 0;
+    }
+    memset(&passe[c], 0, sizeof passe[c]); passe[c].apertado = cedo[c].seg; passe[c].bt = bt; passe[c].id = id;
+    vale_[c].bt = bt; vale_[c].mod = cedo[c].mod; vale_[c].dir = cedo[c].dir; vale_[c].id = id; vale_[c].n = 18; vale_[c].foi = 0;
+    vale_[c].seg = bt == B_X || bt == B_TRI ? 1 : cedo[c].seg > 14 ? 14 : cedo[c].seg;
+    w16(h + 4, aperta(c) | bt); cedo[c].resta = 0; adiantados++;
+    fds_evento("adiantado", "\"jogador\":%d,\"botao\":%d,\"direcao\":%d,\"segurou\":%d,\"vinha\":%d", id, bt, cedo[c].dir, cedo[c].seg, cedo[c].vem);
+    return 1;
+}
+static int volta_onde = -1, volta_era;
+static void firma(uint32_t p, int c) {          /* enquanto o lance adiantado se prepara, valem o botão e a direção de quando foi pedido */
+    int a = r8(p + J_ACAO), n; uint32_t h = 0x8007583Cu + 8u * (uint32_t)c;
+    if (!vale_[c].n) return;
+    if (vale_[c].id != r8(p + J_ID) || !rolando() || (vale_[c].foi && !batendo(a))) { vale_[c].n = 0; return; }
+    vale_[c].n--; vale_[c].foi |= batendo(a);
+    if (vale_[c].seg > 0) { vale_[c].seg--; w16(h, segura(c) | vale_[c].bt | vale_[c].mod); }
+    if (vale_[c].dir < 0) return;
+    if (!casa(c) || r8(TABELA + (uint32_t)casa(c)) == 255) w16(h, (segura(c) & 0x0FFF) | 0x1000);
+    n = casa(c); volta_onde = n; volta_era = r8(TABELA + (uint32_t)n); w8(TABELA + (uint32_t)n, (uint8_t)vale_[c].dir);
+}
+void fds_cedo_volta(void) { if (volta_onde >= 0) w8(TABELA + (uint32_t)volta_onde, (uint8_t)volta_era); volta_onde = -1; }
 int fds_pressa(uint32_t p, int c, int n) {      /* quantos passos este jogador dá agora */
     int id = r8(p + J_ID), a = r8(p + J_ACAO), pct = 100, v = r32(JOG + J_VEL), piso = r32(p + J_VEL) * 256 * 4 / 10;
     if (c > 3 || n != 1 || sem_pressa || !rolando() || r8(DONO) != id || id == 1 || id == 12 || lance[id].e || fds_driblando(id)) return n;
@@ -226,8 +276,7 @@ int fds_pressa(uint32_t p, int c, int n) {      /* quantos passos este jogador d
     return n;
 }
 float fds_pressa_fase(int id) { for (int c = 0; c < 4; c++) if (cedo[c].id == id && cedo[c].sobra > 0 && fds_partida()) return cedo[c].sobra / 100.f; return 0; }
-void fds_passe_carrega(uint32_t p, int c) {     /* antes do passo de quem o controle move; quem chama devolve os botões depois */
-    adiantado(p, c); curva(p, c);
+static void carrega_passe(uint32_t p, int c) {
     int s = segura(c), a = aperta(c), id = r8(p + J_ID), acao = r8(p + J_ACAO), dono = r8(DONO); uint32_t h = 0x8007583Cu + 8u * (uint32_t)c;
     if (!rolando()) { memset(&passe[c], 0, sizeof passe[c]); return; }
     /* chutar com o passe carregando desiste do passe: nada sai até os botões soltarem */
@@ -242,6 +291,10 @@ void fds_passe_carrega(uint32_t p, int c) {     /* antes do passo de quem o cont
     bt = passe[c].bt;
     if (++passe[c].n < CHEIO && (s & bt)) { w16(h, s & ~bt); w16(h + 4, a & ~bt); return; }
     passe[c].n = 0; w16(h, s | bt | passe[c].l1); w16(h + 4, a | bt);
+}
+void fds_passe_carrega(uint32_t p, int c) {     /* antes do passo de quem o controle move; quem chama devolve os botões depois */
+    if (!adiantado(p, c) && !vale_[c].n) { curva(p, c); carrega_passe(p, c); } else if (passe[c].solto < 99) passe[c].solto++;
+    firma(p, c);
 }
 /* em profundidade, quem segura também põe a bola mais à frente do companheiro */
 int fds_passe_pct(uint32_t p) {
@@ -296,7 +349,7 @@ static void encontra(uint32_t p, int c) {
     vai[id].passo++;
     if (r8(p + J_PASSO) < 1 || r8(p + J_PASSO) > 3 || r8(DONO) || v < 12 || v > 400 || (int16_t)r16(JOG + J_Y) < -0x180 || longe(p, JOG) < 420) return;
     /* chegou e a bola ainda demora: segue mais um pouco para o lado pedido */
-    if (rival(p, 850) || rival(JOG, 500)) q = -1;       /* marcado de perto, não há tempo para correr */
+    if (rival(p, 850) || rival(JOG, 500) || espera_bola(c)) q = -1;       /* marcado de perto, não há tempo para correr */
     if (q >= 0 && vai[id].prazo && vai[id].prazo - vai[id].passo > 5 && vai[id].mais < 3 && hypot((int16_t)r16(PONTO_X) - x_(p), (int16_t)r16(PONTO_Z) - z_(p)) < 220) { vai[id].prazo += 6; vai[id].mais++; }
     k = .98;
     for (int t = 1; t < 90; t++) {
@@ -318,10 +371,11 @@ static void encontra(uint32_t p, int c) {
 
 /* ---- domínio orientado ---- o domínio com o direcional do jogo vira o corpo e para; aqui ele sai jogando assim que toca na bola */
 void fds_orienta(uint32_t p) {
-    int id = r8(p + J_ID), c, alvo = r8(p + 0x33E), v = r8(p + 0x34D);
-    if (!fifa || r8(p + J_ACAO) != 0x0B || r8(p + J_PASSO) != 9 || r8(p + J_QUADRO) < 4 || r8(p + 0x334) || (c = quem_controla(id)) < 0 || quer(c) < 0) return;
+    int id = r8(p + J_ID), c, alvo = r8(p + 0x33E), v = r8(p + 0x34D), pede;
+    if (!fifa || r8(p + J_ACAO) != 0x0B || r8(p + J_PASSO) != 9 || r8(p + J_QUADRO) < 4 || r8(p + 0x334) || (c = quem_controla(id)) < 0 || (!(pede = espera_bola(c)) && quer(c) < 0)) return;
     if ((r8(DONO) && r8(DONO) != id) || longe(p, JOG) > 420 || r8(SUBFASE) != 1) return;
     v = (int)(v * (.55 + .3 * nota(p, N_DOMINIO) / 99));
+    if (pede) { alvo = r8(p + J_FRENTE); v = v * 6 / 10; }      /* já tem o que fazer com a bola: não vira, só a deixa pronta */
     w8(DONO, (uint8_t)id); w8(0x8007B840u, (uint8_t)id); w8(JOG + J_ACAO, 3);
     w8(p + J_RUMO, (uint8_t)alvo); w8(p + J_FRENTE, (uint8_t)vira(r8(p + J_FRENTE), alvo, 40)); w32(p + J_VEL, v);
     w8(p + 0x344, 1); w8(p + J_ACAO, 1); w8(p + J_PASSO, 0);
@@ -384,11 +438,12 @@ static void quadro(void) {
             for (int i = 1; i < 23; i++) if (r8(fds_jog(i) + J_CTRL) == c) { fds_tatica_atalho(r8(fds_jog(i) + J_TIME) & 1, s); break; } }
     }
 }
-static void zera(void) { memset(lance, 0, sizeof lance); memset(insiste, 0, sizeof insiste); memset(passe, 0, sizeof passe); }
+static void zera(void) { memset(lance, 0, sizeof lance); memset(insiste, 0, sizeof insiste); memset(passe, 0, sizeof passe); memset(cedo, 0, sizeof cedo); memset(vale_, 0, sizeof vale_); }
 static int comando(const char *a, char *r, int cap) {
     if (!strncmp(a, "mando", 5)) { unsigned b, x, y; mando.vale = sscanf(a + 5, "%x %u %u", &b, &x, &y) == 3; if (mando.vale) { mando.b = b & 0xFFFF; mando.x = x & 255; mando.y = y & 255; } return snprintf(r, cap, "{\"mando\":%d}", mando.vale); }
     if (!strncmp(a, "curva ", 6)) { sem_curva = a[6] == '0'; return snprintf(r, cap, "{\"curvas\":%d}", curvas); }     /* teste: 0 desliga */
     if (!strncmp(a, "pressa ", 7)) { sem_pressa = a[7] == '0'; return snprintf(r, cap, "{\"pressa\":%d,\"adiantados\":%d}", !sem_pressa, adiantados); }     /* teste: 0 desliga */
+    if (!strncmp(a, "cedo ", 5)) { sem_cedo = a[5] == '0'; return snprintf(r, cap, "{\"cedo\":%d}", !sem_cedo); }     /* teste: 0 desliga */
     if (!strncmp(a, "fino ", 5)) { sem_fino = a[5] == '0'; return snprintf(r, cap, "{\"fino\":[%d,%d]}", fino[0].nib, fino[0].d); }     /* teste: 0 volta às oito direções */
     if (strcmp(a, "comandos")) return 0;
     int n = snprintf(r, cap, "{\"fifa\":%d,\"setas\":%d,\"perdidos\":%d,\"ajustes\":[%d,%d,%d,%d],\"lances\":[", fifa, seta[0], conta[4], ajustes, ajuste[0], ajuste[1], ajuste[2]), k = 0;

@@ -113,7 +113,7 @@ typedef struct {
     void (*zera)(void);                 /* jogo reiniciado */
     int (*comando)(const char *arg, char *resp, int cap);      /* pedido do Studio; 0 = não é dele */
 } FdsModulo;
-extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens, fds_blocos, fds_rostos, fds_dribles, fds_cameras, fds_menus, fds_audio, fds_carreira, fds_estadios, fds_movimento, fds_clubes, fds_atributos, fds_efeitos, fds_frente, fds_comandos, fds_taticas, fds_nativo_mod, fds_faixa;
+extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens, fds_blocos, fds_rostos, fds_dribles, fds_cameras, fds_menus, fds_audio, fds_carreira, fds_estadios, fds_movimento, fds_clubes, fds_atributos, fds_efeitos, fds_frente, fds_comandos, fds_taticas, fds_nativo_mod, fds_faixa, fds_estatisticas;
 void fds_faixa_lista(uint32_t ot);     /* faixa.c: esconde as placas e o radar do jogo nesta lista de desenho */
 int fds_faixa_ativa(void);
 void fds_faixa_falta(int id, int cartao, int penalti);      /* aviso da falta: 0 = sem cartão, 1 = amarelo, 2 = vermelho, 3 = segundo amarelo */
@@ -145,6 +145,9 @@ int fds_dribla(CPUState *cpu, uint32_t ficha);   /* dribles.c: 1 = o passo deste
 int fds_fifa(void);                     /* comandos.c: os botões do projeto são os novos */
 int fds_driblando(int id);
 int fds_fino(int c, int volta);
+void fds_cedo_volta(void);             /* depois do passo: desfaz a direção do botão adiantado */
+int fds_cedo_vem(uint32_t p);          /* a bola está vindo para este jogador, ou solta para o time dele */
+int fds_drible_pedido(int c);          /* dribles.c: há um gesto esperando a bola chegar */
 int fds_pressa(uint32_t p, int c, int n);
 float fds_pressa_fase(int id);          /* comandos.c: fração do próximo passo que o gesto apressado já andou */
 int fds_camera_cru(int c);
@@ -201,6 +204,10 @@ void fds_menus_sons(CPUState *cpu);
 void fds_menus_apito(int fim);          /* acabou um tempo (0) ou a partida (1) */
 void fds_som(int n);                     /* som do jogo, na próxima leitura do controle */
 void fds_aperta(int botao);             /* aperta um botão por alguns quadros (0 a 15, na ordem do controle do PS1) */
+int fds_menus_espera(void);            /* a tela do apito espera os jogadores deixarem o campo */
+void fds_menus_cena_acabou(void);
+void fds_conta_toque(uint32_t ficha, int que);  /* estatisticas.c: 1 = passe, 2 = chute */
+int fds_estatistica(const char *nome, size_t tam, int *v);
 void fds_segue(void);                   /* passa sozinho pelas telas do jogo até a bola rolar ou o menu principal */
 int fds_seguindo(void);
 int fds_nome_time(int t, char *o, int cap);     /* o do projeto ou o do jogo; devolve o tamanho */

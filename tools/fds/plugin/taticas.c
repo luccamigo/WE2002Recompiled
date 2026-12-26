@@ -133,6 +133,49 @@ static int impedimento(int t, int frente) {     /* o penúltimo deles */
     return b;
 }
 static double entre(double v, double a, double b) { return v < a ? a : v > b ? b : v; }
+/* buscar jogo: em vez de andar atrás de quem tem a bola, ele escolhe um lugar livre em volta dela, com linha de passe, e espera ali.
+ * O lugar vale por um segundo e meio (ou até a linha fechar), para ele se oferecer parado e não perseguir a bola. */
+static struct { int x, z, tem; uint32_t ate; } vaga[23];
+static double corredor;                  /* folga até o adversário mais perto da linha de passe, na última conta de valor() */
+static double linha(double ax, double az, double bx, double bz, double x, double z) {     /* do ponto ao segmento a-b */
+    double dx = bx - ax, dz = bz - az, k = dx * dx + dz * dz; k = k > 1 ? entre(((x - ax) * dx + (z - az) * dz) / k, 0, 1) : 0;
+    return hypot(ax + dx * k - x, az + dz * k - z);
+}
+static double valor(uint32_t p, int id, int t, int frente, double bx, double bz, double x, double z, double cx, double cz) {
+    double livre = 600, espaco = 1300, irmao = 1500, d = hypot(cx - bx, cz - bz), adiante = d > 1 ? (cx - bx) / d : 0;
+    for (int j = 2; j < 23; j++) {
+        uint32_t q = fds_jog(j); double qx = frente * r16(q + J_X), qz = r16(q + J_Z), k;
+        if (j == 12 || j == id || !r8(q + 1)) continue;
+        if ((r8(q + J_TIME) & 1) != t) { if ((k = linha(bx, bz, cx, cz, qx, qz)) < livre) livre = k; if ((k = hypot(cx - qx, cz - qz)) < espaco) espaco = k; }
+        else { if (vaga[j].tem) { qx = frente * vaga[j].x; qz = vaga[j].z; } if ((k = hypot(cx - qx, cz - qz)) < irmao) irmao = k; }
+    }
+    corredor = livre;
+    return livre / 600 * 3 + espaco / 1300 * 2 + irmao / 1500 * 1.5 - hypot(cx - frente * r16(p + J_X), cz - r16(p + J_Z)) / 2600 * 1.2
+        - hypot(cx - x, cz - z) / 7800 * .8 - (adiante < -.8 ? 3 : adiante < -.2 ? 2 : 0) + (adiante > .1 && adiante < .9 ? 1 : 0);
+}
+static int busca(int t, int i, int frente, double x, double z, double *ax, double *az) {
+    int id = r8(fds_jog(i + 2) + J_TIME) % 2 == t ? i + 2 : i + 13, dono = r8(DONO); uint32_t p = fds_jog(id), q; double bx, bz, d, melhor = -1e9, era = -1e9, mx = 0, mz = 0, l;
+    if (id > 22 || dono == id) { vaga[id % 23].tem = 0; return 0; }
+    if (vaga[id].tem && fds_quadro() - vaga[id].ate < 600) { *ax = frente * vaga[id].x; *az = vaga[id].z; if (!dono) return 1; } else vaga[id].tem = 0;        /* com o passe no ar, fica onde se ofereceu */
+    q = dono ? fds_jog(dono) : JOG; bx = frente * r16(q + J_X); bz = r16(q + J_Z);
+    if (vaga[id].tem) {
+        d = hypot(*ax - bx, *az - bz); era = valor(p, id, t, frente, bx, bz, x, z, *ax, *az);
+        /* a linha fechou ou quem tem a bola já passou dele: procura outro lugar, mas não troca de ideia a cada instante */
+        { const uint32_t ha = fds_quadro() - vaga[id].ate; if (ha < 24 || (d > 1300 && d < 3900 && ha < 90 && corredor > 420 && *ax > bx - 700)) return 1; }
+    }
+    const double corredor_ = corredor;
+    if (dono) { bx += entre(frente * r32(q + 8) * 32, -1600, 1600); bz += entre(r32(q + 0x10) * 32, -1600, 1600); }     /* onde ele estará em um segundo */
+    l = impedimento(t, frente) - 130; if (l < bx) l = bx; if (l > 12000) l = 12000;
+    for (int r = 1900; r <= 3300; r += 700) for (int k = 0; k < 16; k++) {
+        double cx = bx + r * cos(k * .3926991), cz = bz + r * sin(k * .3926991), v;
+        if (cx > l || cx < -12000 || cz > 7800 || cz < -7800 || hypot(cx - x, cz - z) > 7800) continue;
+        if ((v = valor(p, id, t, frente, bx, bz, x, z, cx, cz)) > melhor) { melhor = v; mx = cx; mz = cz; }
+    }
+    if (melhor < -1e8) { vaga[id].tem = 0; return 0; }     /* a bola está longe demais do setor dele */
+    if (!vaga[id].tem || melhor > era + (corredor_ > 420 ? .8 : .2) || hypot(*ax - bx, *az - bz) > 3900 || hypot(*ax - bx, *az - bz) < 1300) { vaga[id].x = frente * (int)mx; vaga[id].z = (int)mz; *ax = mx; *az = mz; }
+    vaga[id].tem = 1; vaga[id].ate = fds_quadro();
+    return 1;
+}
 void fds_tatica_posto(int t, int i, int frente, double c, int *px, int *pz) {
     const FdsTatica *k = &ta[t][ativa[t]]; const int com = k->ordem[1][i], sem = k->ordem[0][i];
     double x = frente * *px, z = *pz, bx = frente * r16(JOG + J_X), bz = r16(JOG + J_Z), ax = x, az = z, dx = x, dz = z;
@@ -141,7 +184,7 @@ void fds_tatica_posto(int t, int i, int frente, double c, int *px, int *pz) {
         if (com == TA_FICA) { ax = entre(x, -13000, entre(bx - 3900, -9000, 2600)); }
         else if (com == TA_AREA) { double w = entre((bx + 1300) / 5200, 0, 1), l = entre(impedimento(t, frente) - 130, bx, 11400); if (l > x) ax = x + (l - x) * w; az = z + (entre(z, -2300, 2300) - z) * w; }
         else if (com == TA_ABRE) { double l = z < 0 ? -1 : 1; if (z > -900 && z < 900) l = (k->d[1][i * 2 + 1] ? k->d[1][i * 2 + 1] : 52) < 52 ? -l : l; az = l * 7500; }
-        else if (com == TA_BUSCA) { ax = x + (entre(bx - 1000, -13000, x) - x) * .6; az = z + (bz - z) * .5; }
+        else if (com == TA_BUSCA) busca(t, i, frente, x, z, &ax, &az);
     }
     if (sem && c < 1) {
         if (sem == TA_VOLTA) dx = entre(x, -13000, entre(bx - 2600, -11000, 13000));
@@ -161,7 +204,7 @@ int fds_tatica_ordem(uint32_t p, int com) {      /* a ordem do jogador; goleiro 
 
 static void carrega(void) { relido = 1; }
 static void quadro(void) { if (!fds_partida()) ativa[0] = ativa[1] = aviso.vale = 0; }
-static void zera(void) { ativa[0] = ativa[1] = aviso.vale = 0; relido = 1; }
+static void zera(void) { memset(vaga, 0, sizeof vaga); ativa[0] = ativa[1] = aviso.vale = 0; relido = 1; }
 /* taticas <time> ; taticas <time> usa <atalho> ; taticas <time> <atalho> ordem <com> <jogador> <ordem> <marca> */
 static int comando(const char *a, char *r, int cap) {
     int t, k, c, i, o, m = 0, n;

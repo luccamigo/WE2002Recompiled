@@ -662,6 +662,7 @@ static void anda_partida(void) {
         /* e as telas entre um tempo e outro, inclusive a da prorrogação, esperam o start */
         { static uint32_t espera_; if (!(em && pt_cpu && !pt_fim && r8(SUBFASE) == 10)) espera_ = fds_quadro(); else if (fds_quadro() - espera_ > 420 && !fds_seguindo()) { espera_ = fds_quadro(); fds_segue(); } }
         if (em && pt_pen && r8(0x8007B83Bu) && r8(SUBFASE) == 10 && r8(0x8007550Bu) == 0x1E) { pt_fim = 1; pt_pen = 0; pt_quando = fds_quadro() - 120; }
+        if (pt_fim && !pt_cpu && (fds_menus_espera() || fds_menu_aberto() || fds_frente_ocupa())) pt_quando = fds_quadro();       /* dá tempo de ver os números da partida */
         if (pt_fim && fds_quadro() - pt_quando > 240) { pt = SAINDO; capa_ = 1; fds_segue(); }
         if (fds_no_menu()) termina();
     } else if (pt == SAINDO) { if (fds_no_menu()) termina(); else if (!fds_seguindo()) fds_segue(); }

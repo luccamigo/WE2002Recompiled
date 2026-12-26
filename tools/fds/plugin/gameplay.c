@@ -239,6 +239,7 @@ static int age(CPUState *cpu) {
           if (apressado) { w16(p + J_X, (uint16_t)x); w16(p + J_Z, (uint16_t)z); } }     /* o passo a mais adianta o gesto, não o corpo: andar dois passos num quadro parece teleporte */
         fds_momentos(cpu, p, a0, f0); a0 = r16(p + J_ANIM); f0 = r8(p + J_QUADRO);
     }
+    if (c && fds_fifa()) fds_cedo_volta();
     if (fino >= 0) fds_fino(0, fino);
     if (c) { w16(c, era); w16(c - 4, segurado); }
     return 1;
@@ -272,7 +273,7 @@ static int bate(CPUState *cpu) {        /* (quem, direção, força, altura) */
         else if (!passe && coloca[id]) nd = chute_colocado(q, dir, &nf, &nh);
         fds_efeito_toque(q, acao, passe, !passe, &nd, &nf);
         if (erro) nd = (nd + fds_sorte(2 * erro + 1) - erro) & 255;
-        fds_anim_toque(q);
+        fds_anim_toque(q); fds_conta_toque(q, passe ? 1 : 2);
         fds_evento(passe ? "passe" : "chute", "\"jogador\":%d,\"modo\":%d,\"acao\":%d,\"anim\":%d,\"forca\":%d,\"altura\":%d,\"direcao\":%d", id, passe ? 0 : cava[id] ? 2 : coloca[id], acao, r16(q + J_ANIM), nf, nh, nd);
     }
     if (nf == f && nh == h && nd == dir) return 0;
@@ -491,7 +492,7 @@ static int pensa(CPUState *cpu) {       /* a IA de um jogador; depois dela, quem
         fds_tatica_posto(t, (id - 2) % 11, r8(p + J_LADO) ? -1 : 1, forma_[t].com, &x, &z);
         x = entre(x, -0x32A0, 0x32A0); z = entre(z, -0x2070, 0x2070); dx = x - s16(p + J_X); dz = z - s16(p + J_Z);
         w16(p + 0x35A, (uint16_t)x); w16(p + 0x35C, (uint16_t)z);
-        if (dx * dx + dz * dz > 1800 * 1800) w16(p + J_SEGURA, r16(p + J_SEGURA) | r16(0x80075888u + 2u * r8(p + J_CTRL)));     /* longe, vai correndo */
+        { const int perto = ordem == TA_BUSCA && forma_[t].com > .5 ? 900 : 1800; if (dx * dx + dz * dz > perto * perto) w16(p + J_SEGURA, r16(p + J_SEGURA) | r16(0x80075888u + 2u * r8(p + J_CTRL))); }     /* longe, vai correndo */
         return 1;
     }
     b = fds_jog(r8(DONO));
