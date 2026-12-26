@@ -234,7 +234,9 @@ static int age(CPUState *cpu) {
     if (c && fds_fifa()) n = fds_pressa(p, r8(p + J_CTRL), n);
     for (int i = 0; i < n; i++) {
         if (i) { memcpy(&cpu->gpr[4], g, sizeof g); cpu->gpr[31] = ra; if (c) w16(c, 0); }
-        if (!passo(cpu)) func_override_call_original(cpu);
+        { int x = r16(p + J_X), z = r16(p + J_Z), apressado = i && fds_fifa();
+          if (!passo(cpu)) func_override_call_original(cpu);
+          if (apressado) { w16(p + J_X, (uint16_t)x); w16(p + J_Z, (uint16_t)z); } }     /* o passo a mais adianta o gesto, não o corpo: andar dois passos num quadro parece teleporte */
         fds_momentos(cpu, p, a0, f0); a0 = r16(p + J_ANIM); f0 = r8(p + J_QUADRO);
     }
     if (fino >= 0) fds_fino(0, fino);

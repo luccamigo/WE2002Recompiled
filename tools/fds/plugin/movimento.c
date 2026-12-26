@@ -18,7 +18,7 @@ static int ritmo[256], nrit;
 static Estado est[MEST]; static int nest;
 static Momento mom[MMOM]; static int nmom;
 static uint32_t rascunho, misturas;     /* um quadro de animação por ator, na memória própria */
-static struct { int id, esp, t, n, resto, orig, q0, sorte; uint32_t visto, relogio; Peca agora[PARTES], de[PARTES]; } ator[ATORES];
+static struct { int id, esp, t, n, resto, orig, q0, sorte, olha; uint32_t visto, relogio; Peca agora[PARTES], de[PARTES]; } ator[ATORES];
 
 /* ---- pose ---- 8 bytes por peça: três giros de 10 bits (volta = 256) e a posição */
 static float com_sinal(uint32_t v, int bits) { return (float)((int32_t)(v << (32 - bits)) >> (32 - bits)); }
@@ -53,6 +53,15 @@ static void espelha(Peca *p) {
         d->t[0] = -s->t[0]; d->t[1] = s->t[1]; d->t[2] = s->t[2];
     }
 }
+/* Muita animação já traz o corpo virado, e o jogo acerta a frente do jogador na troca. A pose antiga gira junto, para o corpo continuar apontando para onde estava. */
+static void gira_pose(Peca *p, float a) {
+    float c = cosf(a / 2), s = sinf(a / 2), cc = cosf(a), ss = sinf(a);
+    if (a != 0) for (int i = 0; i < PARTES; i++) {
+        float *q = p[i].q, *t = p[i].t, w = q[0], x = q[1], y = q[2], z = q[3], tx = t[0], tz = t[2];
+        q[0] = c * w - s * y; q[1] = c * x + s * z; q[2] = c * y + s * w; q[3] = c * z - s * x;
+        t[0] = cc * tx + ss * tz; t[2] = cc * tz - ss * tx;
+    }
+}
 static void mistura(Peca *r, const Peca *a, const Peca *b, float k) {
     float d = 0, m = 0; for (int e = 0; e < 4; e++) d += a->q[e] * b->q[e];
     for (int e = 0; e < 4; e++) { r->q[e] = a->q[e] * (1 - k) + (d < 0 ? -b->q[e] : b->q[e]) * k; m += r->q[e] * r->q[e]; }
@@ -83,8 +92,10 @@ static int vale(const Estado *e, uint32_t p, int a, int *sorte) {
     return 1;
 }
 
+/* No jogo original uma animação corta para a outra num quadro só (há pernas que giram 170 graus). Nos comandos novos, todas se emendam. */
+enum { LISO = 3 }; static int sem_liso;
 static int quadros_de(int de, int para) {   /* a regra mais específica vence */
-    int n = padrao, peso = 0;
+    int n = padrao >= 0 ? padrao : fds_fifa() && !sem_liso ? LISO : 0, peso = 0;
     for (int i = 0; i < ntra; i++) {
         int k = (tra[i].para >= 0 ? 2 : 0) + (tra[i].de >= 0) + 1;
         if ((tra[i].de < 0 || tra[i].de == de) && (tra[i].para < 0 || tra[i].para == para) && k > peso) { peso = k; n = tra[i].n; }
@@ -94,8 +105,10 @@ static int quadros_de(int de, int para) {   /* a regra mais específica vence */
 
 /* ---- quem some ---- ensaio: desenha um por vez e anota os triângulos de cada um, onde ele cai na tela e o uso da memória de desenho */
 static int olha; static struct { uint32_t quadro; int16_t i, tri, x, y; uint8_t m1, m338, lod, c344; int16_t gx, gy; int gz; uint8_t sub; } some[64]; static uint32_t nsome, usa_max, npinta; static int tri_de[ATORES];
+static int traco; static void grava_traco(void);
 static void pinta(CPUState *cpu) {
     uint8_t era1[ATORES]; float e[3], d[3], h, n; uint32_t p0 = (uint32_t)r32(0x8007578Cu), u;
+    if (traco) grava_traco();
     if (!olha) { func_override_call_original(cpu); return; }
     npinta++;
     for (int k = 0; k < 3; k++) { e[k] = (float)r32(0x1F800000u + 4u * (uint32_t)k); d[k] = (float)r32(0x1F80000Cu + 4u * (uint32_t)k) - e[k]; }
@@ -118,12 +131,31 @@ static void pinta(CPUState *cpu) {
     u = (uint32_t)r32(0x8007578Cu) - p0; if (u > usa_max) usa_max = u;
 }
 
+/* ---- traço ---- ensaio: grava, a cada quadro desenhado, onde e como um jogador e a bola aparecem */
+
+static int guina(const Peca *p) { const float *q = p->q; return (int)lroundf(atan2f(2 * (q[1] * q[3] + q[0] * q[2]), 1 - 2 * (q[1] * q[1] + q[2] * q[2])) * 57.2958f); }     /* para onde a peça aponta, em graus */
+static void grava_traco(void) {
+    static Peca era[PARTES]; Peca a[PARTES]; uint32_t p = fds_jog(traco), pose = (uint32_t)r32(p + 0x1C); float maior = 0, m = 0; int qual = 0;
+    if (r8(PARADA) || !pose) return;
+    for (int j = 0; j < PARTES; j++) le_peca(pose + 8u * (uint32_t)j, &a[j]);
+    if (r8(p + J_ESPELHO)) espelha(a);
+    for (int j = 0; j < PARTES; j++) {
+        float d = 0;
+        for (int e = 0; e < 4; e++) d += a[j].q[e] * era[j].q[e];
+        d = fabsf(d); d = d >= 1 ? 0 : 2 * acosf(d) * 57.2958f; m += d / PARTES; if (d > maior) { maior = d; qual = j; }
+    }
+    memcpy(era, a, sizeof era);
+    fds_evento("traco", "\"v\":[%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d]", (int16_t)r16(p + J_X), (int16_t)r16(p + J_Z), r8(p + J_FRENTE), r8(p + J_RUMO), r32(p + J_VEL), r16(p + J_ANIM), r8(p + J_QUADRO), r8(p + J_ACAO), r8(p + J_PASSO),
+        (int16_t)r16(JOG + J_X), (int16_t)r16(JOG + J_Z), (int)maior, qual, (int)m, guina(&a[0]), guina(&a[1]), ator[traco].n * 100 + ator[traco].t, r8(DONO), r8(p + 0x344), r8(p + J_ESPELHO));
+}
+
 /* ---- desenho dos jogadores ---- a rotina lê a pose pelo ponteiro da ficha: ele muda só enquanto ela roda */
 static int desenha(CPUState *cpu) {
-    uint32_t era[ATORES] = { 0 }; int anda = !r8(PARADA); static uint32_t passada; int suave = padrao || ntra;
+    uint32_t era[ATORES] = { 0 }; uint8_t olhava[ATORES]; int anda = !r8(PARADA); static uint32_t passada; int liso = fds_fifa() && !sem_liso, suave = padrao > 0 || ntra || liso;
     if (!fds_ligado || !(suave || nest) || !fds_partida() || r8(FASE) != 6) return 0;
     if (!rascunho && !(rascunho = psx_mod_alloc_guest_memory(ATORES * QUADRO96, 16))) return 0;
     passada++;
+    for (int i = 1; i < ATORES; i++) olhava[i] = r8(fds_jog(i) + J_FRENTE);
     for (int i = 1; i < ATORES; i++) {
         uint32_t p = fds_jog(i), lista, pose, meu = rascunho + (uint32_t)i * QUADRO96; int a, ef, esp, q, k = -1, troca, nq, sorte;
         if (!r8(p + 1) || r8(p + 0x338)) { ator[i].visto = 0; continue; }
@@ -141,12 +173,25 @@ static int desenha(CPUState *cpu) {
             est[k].quadro = q; pose = (uint32_t)r32(lista + 4u * (uint32_t)(q < nq ? q : nq - 1));
         }
         if (suave) {
-            Peca nova[PARTES]; int cont = ator[i].visto && ator[i].visto + 1 == passada;
+            Peca nova[PARTES]; int cont = ator[i].visto && ator[i].visto + 1 == passada, muda = cont && (ator[i].id != ef || ator[i].esp != esp), virou = (int8_t)(olhava[i] - ator[i].olha);
             for (int j = 0; j < PARTES; j++) le_peca(pose + 8u * (uint32_t)j, &nova[j]);
-            if (cont && (ator[i].id != ef || ator[i].esp != esp)) {
+            if (liso && k < 0) {
+                float f = fds_pressa_fase(i); uint32_t l = (uint32_t)r32(p + 0x18), pr; int d = (int8_t)(olhava[i] - ator[i].olha), m = abs(d) * 6 / 10;
+                /* o gesto apressado anda 1,5 passo por quadro: a pose fica no meio do caminho até a próxima, em vez de pular uma sim, uma não */
+                if (f > 0 && q + 1 < fds_anim_quadros(a) && l == fds_anim(a) && (pr = (uint32_t)r32(l + 4u * (uint32_t)(q + 1)))) {
+                    Peca x; for (int j = 0; j < PARTES; j++) { Peca y; le_peca(pr + 8u * (uint32_t)j, &x); mistura(&y, &nova[j], &x, f); nova[j] = y; grava_peca(meu + 8u * (uint32_t)j, &y); }
+                    pose = meu;
+                }
+                /* giro brusco no meio de uma animação se espalha por dois ou três quadros; na troca, quem cuida é gira_pose */
+                if (m < 12) m = 12;
+                if (cont && !muda && abs(d) > m) { w8(p + J_FRENTE, (uint8_t)(ator[i].olha + (d > 0 ? m : -m))); w8(p + 0x374, 0); }
+            }
+            ator[i].olha = r8(p + J_FRENTE);
+            if (muda) {
                 ator[i].n = quadros_de(ator[i].id, ef); ator[i].t = 0;
                 memcpy(ator[i].de, ator[i].agora, sizeof ator[i].de);
                 if (ator[i].esp != esp) espelha(ator[i].de);
+                if (liso) gira_pose(ator[i].de, (esp ? -virou : virou) * 3.14159265f / 128);
                 if (ator[i].n) misturas++;
             } else if (!cont) ator[i].n = 0;
             if (ator[i].t < ator[i].n) {
@@ -160,7 +205,7 @@ static int desenha(CPUState *cpu) {
         if (pose != (uint32_t)r32(p + 0x1C)) { era[i] = (uint32_t)r32(p + 0x1C); w32(p + 0x1C, pose); w8(p + 0x374, 0); if (r8(p + 0x344) == 2) w8(p + 0x344, 0); }
     }
     pinta(cpu);
-    for (int i = 1; i < ATORES; i++) if (era[i]) w32(fds_jog(i) + 0x1C, era[i]);
+    for (int i = 1; i < ATORES; i++) { if (era[i]) w32(fds_jog(i) + 0x1C, era[i]); w8(fds_jog(i) + J_FRENTE, olhava[i]); }
     return 1;
 }
 /* De longe o jogo pula os triângulos menores que 2 pontos (deixa 1 a cada N): some a cabeça. De câmera do projeto, desenha todos. */
@@ -235,7 +280,7 @@ void fds_momentos(CPUState *cpu, uint32_t p, int a0, int f0) {
 
 static void carrega(void) {
     const FdsSec *s;
-    padrao = fds_num(fds_acha("movimento", 0), "transicao", 0); ntra = nest = nmom = nrit = 0; memset(ritmo, 0, sizeof ritmo);
+    padrao = fds_num(fds_acha("movimento", 0), "transicao", -1); ntra = nest = nmom = nrit = 0; memset(ritmo, 0, sizeof ritmo);
     for (int i = 0; ntra < MTRA && (s = fds_acha("transicao", i)); i++) tra[ntra++] = (Transicao){ fds_num(s, "de", -1), fds_num(s, "para", -1), fds_num(s, "quadros", 0) };
     for (int i = 0; nrit < MRIT && (s = fds_acha("ritmo", i)); i++) { int a = fds_num(s, "animacao", -1), v = fds_num(s, "velocidade", 100); if (a >= 0 && a < 256 && v >= 20 && v <= 300 && v != 100) { ritmo[a] = v; nrit++; } }
     for (int i = 0; nest < MEST && (s = fds_acha("estado", i)); i++) {
@@ -261,6 +306,8 @@ static int comando(const char *a, char *r, int cap) {
             uso[i].q0, (unsigned)(uso[i].toques ? uso[i].soma / uso[i].toques : 0), uso[i].q1, uso[i].acao[0], uso[i].acao[1], uso[i].acao[2], uso[i].acao[3]);
         return n + snprintf(r + n, cap - n, "]");
     }
+    if (!strncmp(a, "liso ", 5)) { sem_liso = a[5] == '0'; return snprintf(r, cap, "{\"liso\":%d}", !sem_liso); }     /* teste: 0 desliga */
+    if (!strncmp(a, "traco ", 6)) { traco = atoi(a + 6); if (traco < 0 || traco >= ATORES) traco = 0; return snprintf(r, cap, "{\"traco\":%d}", traco); }
     if (!strncmp(a, "quem_some", 9)) {          /* "quem_some 1|0" liga ou desliga; sem número, o que foi visto */
         if (a[9] == ' ') { olha = atoi(a + 10); nsome = usa_max = npinta = 0; }
         n = snprintf(r, cap, "{\"quadros\":%u,\"total\":%u,\"usa\":%u,\"tri\":[", (unsigned)npinta, (unsigned)nsome, (unsigned)usa_max);

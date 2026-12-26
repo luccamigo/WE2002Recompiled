@@ -146,6 +146,7 @@ int fds_fifa(void);                     /* comandos.c: os botões do projeto sã
 int fds_driblando(int id);
 int fds_fino(int c, int volta);
 int fds_pressa(uint32_t p, int c, int n);
+float fds_pressa_fase(int id);          /* comandos.c: fração do próximo passo que o gesto apressado já andou */
 int fds_camera_cru(int c);
 void fds_passe_carrega(uint32_t ficha, int controle);  /* X segurado: guarda o passe até soltar; mexe nos botões, quem chama devolve */
 int fds_passe_pct(uint32_t p);

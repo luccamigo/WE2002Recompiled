@@ -225,6 +225,7 @@ int fds_pressa(uint32_t p, int c, int n) {      /* quantos passos este jogador d
     cedo[c].sobra += pct - 100; if (cedo[c].sobra >= 100) { cedo[c].sobra -= 100; return 2; }
     return n;
 }
+float fds_pressa_fase(int id) { for (int c = 0; c < 4; c++) if (cedo[c].id == id && cedo[c].sobra > 0 && fds_partida()) return cedo[c].sobra / 100.f; return 0; }
 void fds_passe_carrega(uint32_t p, int c) {     /* antes do passo de quem o controle move; quem chama devolve os botões depois */
     adiantado(p, c); curva(p, c);
     int s = segura(c), a = aperta(c), id = r8(p + J_ID), acao = r8(p + J_ACAO), dono = r8(DONO); uint32_t h = 0x8007583Cu + 8u * (uint32_t)c;
