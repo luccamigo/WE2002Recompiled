@@ -6,12 +6,13 @@
  * Os times que o projeto não usa aparecem como seleções, com o nome e os jogadores que estão na memória. */
 #include "fds.h"
 #include "tela.h"
+#include "taticas.h"
 #include <math.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { FECHADA, ESCOLHA, LISTA, ELENCO };
+enum { FECHADA, ESCOLHA, LISTA, ELENCO, ESCALA, TATICA };
 #define TINTA 0x15181CFFu
 #define PAPEL 0xE9EBE6FFu
 #define BRANCO 0xFFFFFFFFu
@@ -152,7 +153,7 @@ static void meia(int l, float x) {      /* um lado da escolha */
     cx(l ? x : -4000, -4000, l ? 9280 : 4000 + x + 640, 9000, fundo);
     for (float y = 0; y < 668; y += 2) cx(x + 40 + y * .62f, y, 200 - y * .02f, 2, l ? 0xFFFFFF12 : 0xFFFFFF16);
     cx(l ? x : -4000, 386, l ? 9280 : 4000 + x + 640, 282, 0x00000052);
-    te(1, 21, x + 48, 32, BRANCO, l ? "Fora" : "Casa"); td(0, 21, x + 592, 32, BRANCO, l || modo ? "Computador" : "Voc\xC3\xAA");
+    te(1, 21, x + 48, 32, BRANCO, l ? "Fora" : "Casa"); td(0, 21, x + 592, 32, BRANCO, modo == 3 ? l ? "Jogador 2" : "Jogador 1" : modo == 1 || l != (modo == 2) ? "Computador" : "Voc\xC3\xAA");
     escudo(t, m - 107, 62, 214);
     { float tam = 46; while (tam > 26 && tela_largura(1, tam, nome_(t)) > 500) tam -= 2; tc(1, tam, m, 290 + (46 - tam) / 2, BRANCO, nome_(t)); }
     if (c->forca) {
@@ -244,10 +245,57 @@ static void d_elenco(void) {
     if ((j = linha_jog(t, el_s)) != NULL) d_ficha(t, j, 488);
     dicas(el_t[0] != el_t[1] ? "V Jogador|H Ver mais notas|L Outro time|X Voltar" : "V Jogador|H Ver mais notas|X Voltar");
 }
+/* ---- escalação e formação ---- os dados e as regras são de nativo.c */
+static int bate(int v, int d, int n);
+static void abre(int t);
+static int es_l, es_i, es_m, es_nf, es_n; static char es_msg[96]; static uint32_t es_q;
+static const char *papel_nome(int p) { return p < 2 ? "GOL" : p < 7 ? "ZAG" : p < 9 ? "LAT" : p < 12 ? "VOL" : p < 14 ? "MEI" : p < 17 ? "MEI" : p < 18 ? "PON" : "ATA"; }
+static int es_meu(int l) { int gente = 0; for (uint32_t i = 0; i < 4; i++) if (r8(0x800758D9u + i) < 4) { gente = 1; if (r8(0x800758DDu + i) == l) return 1; } return !gente; }
+static const char *forma_nome(int l) {   /* quantos atrás, no meio e na frente, contados de onde eles jogam */
+    int d = 0, m = 0, a = 0; for (int i = 1; i < 11; i++) { int x, y; fds_escala_lugar(l, i, &x, &y); if (x < 17 && fds_escala_papel(l, i) < 9) d++; else if (x < 38) m++; else a++; }
+    return f_("%d-%d-%d", d, m, a);
+}
+static const char *es_nome(int t, int v) { const char *n = campo(linha_jog(t, v), 2); return *n ? n : "-"; }
+static void es_diz(const char *s) { snprintf(es_msg, sizeof es_msg, "%s", s); es_q = fds_quadro(); }
+static void d_escala(void) {
+    const int t = r8(TIMES + (uint32_t)es_l), meu = es_meu(es_l), n = fds_forma_pronta(es_l), r = fds_escala_restam(es_l); const Cor cor = cor_time(t, 0);
+    cx(-4000, -4000, 9280, 9000, PAPEL);
+    escudo(t, 48, 22, 60); te(1, 38, 124, 34, TINTA, cabe(1, 38, nome_(t), 420));
+    tc(1, 34, 640, 28, TINTA, forma_nome(es_l)); tc(0, 18, 640, 68, CINZA, n >= 0x30 ? "Forma\xC3\xA7\xC3\xA3o do time" : f_("Forma\xC3\xA7\xC3\xA3o pronta %d de %d", n + 1, es_nf));
+    if (r < 99) { td(1, 26, 1232, 30, TINTA, r == 1 ? "1 troca" : f_("%d trocas", r)); td(0, 18, 1232, 64, CINZA, r == 1 ? "ainda pode ser feita" : "ainda podem ser feitas"); }
+    /* campo: o gol da gente embaixo */
+    tela_ret(412, 104, 456, 548, 0x2C7A4BFF, 0x25693FFF, 0, 0, 0); for (int i = 0; i < 6; i += 2) cx(412, 104 + (float)i * 91.3f, 456, 91.3f, 0xFFFFFF0A);
+    tela_ret(424, 116, 432, 524, 0, 0, 0, 2, 0xFFFFFF80); cx(424, 116, 432, 2, 0xFFFFFF80); tela_ret(584, 60, 112, 112, 0, 0, 56, 0, 0);
+    tela_ret(544, 552, 192, 88, 0, 0, 0, 2, 0xFFFFFF80); tela_corta(424, 116, 432, 80); tela_ret(576, 52, 128, 128, 0, 0, 64, 2, 0xFFFFFF80); tela_solta();
+    for (int i = 0; i < 11; i++) {
+        int x, y; const int v = fds_escala(es_l, i), foco = es_i == i, m = es_m == i; float a, b; fds_escala_lugar(es_l, i, &x, &y);
+        a = 424 + 432.f * (float)y / 104; b = i ? 566 - (float)(x - 9) * 11.6f : 604;
+        tela_ret(a - 19, b - 19, 38, 38, foco ? BRANCO : m ? OURO : cor, foco ? BRANCO : m ? OURO : cor, 19, 2, foco || m ? TINTA : 0xFFFFFFFF);
+        tc(1, 19, a, b - 10, foco || m ? TINTA : BRANCO, campo(linha_jog(t, v), 0)[0] == '-' ? f_("%d", i + 1) : campo(linha_jog(t, v), 0));
+        tc(1, 15, a, b + 20, BRANCO, cabe(1, 15, es_nome(t, v), 100));
+    }
+    for (int c = 0; c < 2; c++) {
+        const float x = c ? 892 : 48, h = c ? 40 : 45; const int q = c ? es_n - 11 : 11;
+        te(1, 20, x, 104, TINTA, c ? "Banco" : "Titulares"); cx(x, 130, 340, 2, TINTA); cx(x, 132, 340, h * (float)q, BRANCO);
+        for (int i = 0; i < q; i++) {
+            const int k = c * 11 + i, v = fds_escala(es_l, k), foco = es_i == k, m = es_m == k, fora = fds_escala_fora(es_l, k), par = fds_escala_pedida(es_l, k); const float y = 132 + (float)i * h, ty = y + (h - 20) / 2; const char *j = linha_jog(t, v), *p = c ? campo(j, 1) : papel_nome(fds_escala_papel(es_l, k)); const Cor z = foco ? BRANCO : fora ? FRACO : TINTA;
+            cx(x, y, 340, h, foco ? TINTA : m ? OURO : BRANCO); if (!foco) cx(x + 10, y + h - 1, 320, 1, FIO);
+            tc(1, 19, x + 24, ty, foco ? BRANCO : m ? TINTA : CINZA, *campo(j, 0) == '-' ? f_("%d", k + 1) : campo(j, 0));
+            if (*p && *p != '-') { cx(x + 46, ty - 1, 44, 21, cor_pos(p)); tc(1, 15, x + 68, ty + 2, BRANCO, p); }
+            te(1, 20, x + 102, ty, z, cabe(1, 20, es_nome(t, v), par >= 0 || fora ? 130 : 176));
+            if (par >= 0) td(1, 16, x + 328, ty + 2, foco ? 0x8BE0A8FF : 0x1C7A45FF, cabe(1, 16, f_(c ? "por %s" : "entra %s", es_nome(t, fds_escala(es_l, par))), 96));
+            else if (fora) td(0, 16, x + 328, ty + 2, foco ? BRANCO : 0xB33A3AFF, fora == 1 ? "j\xC3\xA1 saiu" : fora == 2 ? "expulso" : "fora do jogo");
+            else td(1, 19, x + 328, ty, z, campo(j, 6));
+        }
+    }
+    if (*es_msg && fds_quadro() - es_q < 200) { float w = tela_largura(1, 22, es_msg) + 48; tela_ret(640 - w / 2, 596, w, 48, TINTA, TINTA, 0, 0, 0); tc(1, 22, 640, 609, BRANCO, es_msg); }
+    dicas(!meu ? "V Jogador|L Outro time|X Voltar" : fds_fifa() ? "O Trocar jogador|Q Forma\xC3\xA7\xC3\xA3o|T T\xC3\xA1tica|L Outro time|X Voltar" : "V Jogador|H Titulares e banco|O Trocar jogador|Q Forma\xC3\xA7\xC3\xA3o|L Outro time|X Voltar");
+}
+#include "taticas_tela.h"
 static void desenha(void) {
     const float e = (float)ani / 14, r = (1 - e) * (1 - e) * (1 - e);
     tela_liga(); tela_comeca(); tela_muda(0, 0, 1, 1);
-    if (T == ELENCO) d_elenco();
+    if (T == ELENCO) d_elenco(); else if (T == ESCALA) d_escala(); else if (T == TATICA) d_tatica();
     else if (T) {
         cx(-4000, -4000, 9280, 9000, TINTA);
         if (T == ESCOLHA || lado == 1) { tela_muda(r * 640, 0, 1, 1); meia(1, 640); }
@@ -271,11 +319,33 @@ void fds_frente_escolha(const char *depois) {
     lado = 0; linha_ = 2; abre(ESCOLHA);
 }
 void fds_frente_elenco(int a, int b) { el_t[0] = a; el_t[1] = b < 0 ? a : b; el_l = el_s = el_topo = el_pag = 0; volta_t = T == ESCOLHA ? ESCOLHA : FECHADA; abre(ELENCO); }
+void fds_frente_escala(void) {
+    if (!fds_partida() && !fds_nativo_antes()) return;
+    es_n = 23; es_l = es_meu(0) ? 0 : 1; es_i = 0; es_m = -1; es_nf = fds_forma_quantas(); *es_msg = 0; volta_t = FECHADA; abre(ESCALA);
+}
 int fds_frente_ocupa(void) { return T != FECHADA; }
 int fds_frente_controle(uint16_t v, uint16_t novo, int porta) { if (!T) return 0; apertou |= novo; if (!porta || v) segura = v; return 1; }
 static void trata(uint32_t b) {
     const int dx = b & B_DIR ? 1 : b & B_ESQ ? -1 : 0, dy = b & B_BAIXO ? 1 : b & B_CIMA ? -1 : 0;
-    if (T == ELENCO) {
+    if (T == TATICA) ta_trata(b, dx, dy);
+    else if (T == ESCALA) {
+        const int col = es_i > 10, l0 = col ? 11 : 0, q = col ? es_n - 11 : 11, meu = es_meu(es_l);
+        if (b & B_X) { fds_som(0x505); if (es_m >= 0) es_m = -1; else T = volta_t; }
+        else if (b & (B_L1 | B_R1)) { es_l = !es_l; es_i = 0; es_m = -1; fds_som(0x50D); }
+        else if (dy) { es_i = l0 + bate(es_i - l0, dy, q); fds_som(0x50D); }
+        else if (dx) { const int y = es_i - l0; es_i = col ? (y > 10 ? 10 : y) : 11 + (y < es_n - 11 ? y : es_n - 12); fds_som(0x50D); }
+        else if (!meu) { if (b & (B_O | B_QUAD | B_TRI)) { fds_som(0x512); es_diz("Quem cuida deste time \xC3\xA9 o computador"); } }
+        else if (b & B_TRI) { if (fds_fifa()) { fds_som(0x504); ta_abre(es_l); } }
+        else if (b & B_QUAD) { int n = fds_forma_pronta(es_l); n = n >= 0x30 ? 0 : n + 1 >= es_nf ? 0x30 + es_l : n + 1; fds_forma_usa(es_l, n); fds_tatica_solta(es_l); fds_som(0x50D); }
+        else if (b & B_O) {
+            if (es_m < 0) { es_m = es_i; fds_som(0x504); }
+            else if (es_m == es_i) { es_m = -1; fds_som(0x505); }
+            else {
+                const int k = fds_escala_troca(es_l, es_m, es_i); static const char *const m[5] = { "", "As tr\xC3\xAAs trocas j\xC3\xA1 foram usadas", "Esse jogador n\xC3\xA3o pode trocar", "Vale na pr\xC3\xB3xima bola parada", "Troca desfeita" };
+                fds_som(k == 1 || k == 2 ? 0x512 : 0x504); es_diz(m[k]); if (k != 1 && k != 2) es_i = es_m < es_i ? es_m : es_i; es_m = -1;
+            }
+        }
+    } else if (T == ELENCO) {
         const int n = quantos_jog(el_t[el_l]);
         if (b & B_X) { fds_som(0x505); T = volta_t; }
         else if (b & (B_L1 | B_R1) && el_t[0] != el_t[1]) { el_l = !el_l; el_s = el_topo = 0; fds_som(0x50D); }
@@ -306,10 +376,11 @@ static void trata(uint32_t b) {
 static void quadro(void) {
     uint32_t b;
     if (!T) return;
-    if (no_menu_ != fds_no_menu() && !fds_partida()) { T = FECHADA; return; }
+    if ((no_menu_ != fds_no_menu() && !fds_partida()) || ((T == ESCALA || T == TATICA) && r8(FASE) != 6 && !fds_nativo_antes())) { T = FECHADA; return; }
     b = apertou; apertou = 0;
     if (segura & 0xF000) { if (++repete >= 20 && repete % 5 == 0) b |= segura & 0xF000; } else repete = 0;
     if (ani < 14) { ani++; sujo = 1; }
+    if (T == ESCALA && fds_quadro() - es_q == 200) sujo = 1;
     if (b) trata(b);
     if (T && sujo) { sujo = 0; desenha(); }
 }

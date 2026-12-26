@@ -113,7 +113,7 @@ typedef struct {
     void (*zera)(void);                 /* jogo reiniciado */
     int (*comando)(const char *arg, char *resp, int cap);      /* pedido do Studio; 0 = não é dele */
 } FdsModulo;
-extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens, fds_blocos, fds_rostos, fds_dribles, fds_cameras, fds_menus, fds_audio, fds_carreira, fds_estadios, fds_movimento, fds_clubes, fds_atributos, fds_efeitos, fds_frente, fds_comandos;
+extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens, fds_blocos, fds_rostos, fds_dribles, fds_cameras, fds_menus, fds_audio, fds_carreira, fds_estadios, fds_movimento, fds_clubes, fds_atributos, fds_efeitos, fds_frente, fds_comandos, fds_taticas, fds_nativo_mod;
 
 /* ---- animações (blocos.c) ---- 0 a 203 do jogo; 204 em diante, as novas do projeto */
 uint32_t fds_anim(int id);              /* lista de quadros, ou 0 se não existe */
@@ -125,6 +125,8 @@ void fds_manda(int x, int y, int w, int h, const uint16_t *p);           /* imag
 void fds_joga(int time_a, int time_b, int cpu);   /* do menu principal até a partida, sozinho */
 int fds_pilotando(void);
 int fds_piloto_no_controle(void);      /* o piloto está usando o controle 1 */
+void fds_piloto_pede(int *a, int *b, int *cpu);        /* os times e o controle que o piloto quer */
+void fds_piloto_para(void);
 int fds_no_menu(void);                  /* no menu principal, com a lista aberta */
 uint32_t fds_quadro(void);               /* quadros desde que o jogo abriu */
 int fds_camera_giro(void);              /* cameras.c: quanto a vista está girada, em 1/256 de volta */
@@ -186,6 +188,37 @@ void fds_frente_escolha(const char *depois);    /* frente.c: escolha dos dois ti
 void fds_frente_elenco(int a, int b);   /* elenco e ficha dos jogadores; b = o outro time, ou -1 */
 int fds_frente_ocupa(void);
 int fds_frente_controle(uint16_t v, uint16_t novo, int porta);
+int fds_menu_aberto(void);
+int fds_menus_tem_antes(void);          /* há uma tela `quando = antes` */
+int fds_menus_abre_fim(void);
+int fds_menus_no_fim(void);            /* o último apito foi o do fim, e não o do intervalo */
+void fds_frente_escala(void);           /* escalação e formação dos dois times */
+
+/* ---- amistoso sem os menus do jogo (nativo.c) ---- */
+int fds_nativo(void);                   /* o pacote tem menu principal e as telas aparecem */
+int fds_nativo_menu(void);              /* o menu do jogo está parado e escondido, e o nosso no lugar dele */
+int fds_nativo_nossa(void);             /* a partida saiu do nosso menu */
+int fds_nativo_antes(void);             /* carregou e espera a tela `quando = antes` */
+int fds_nativo_cobre(void);             /* 1 indo para a partida, 2 indo para o menu */
+int fds_nativo_ocupa(void);
+void fds_nativo_joga(int a, int b, int cpu, int antes);        /* cpu: 0 você em casa, 1 só o computador, 2 você fora, 3 um de cada lado, 4 os dois em casa */
+int fds_nativo_original(int k);         /* abre a linha k da lista principal do jogo */
+void fds_nativo_entra(void);
+void fds_nativo_sai(void);
+void fds_nativo_segue(int decisao);     /* fim: 1 jogar de novo, 2 menu */
+int fds_nativo_pausa(CPUState *cpu);
+int fds_escala(int lado, int pos);      /* quem do elenco está nesta posição da lista: 0 goleiro, 1 a 10 em campo, 11 em diante no banco */
+int fds_escala_papel(int lado, int pos);
+void fds_escala_lugar(int lado, int pos, int *x, int *y);      /* x do gol para a frente, y de 0 a 104 */
+int fds_escala_pedida(int lado, int pos);
+int fds_escala_restam(int lado);
+int fds_escala_fora(int lado, int pos);
+int fds_escala_troca(int lado, int a, int b);
+int fds_forma_pronta(int lado);
+int fds_forma_papel(int n, int pos);
+int fds_forma_quantas(void);
+void fds_forma_usa(int lado, int n);
+
 int fds_carreira_abre(void);
 int fds_carreira_ocupa(void);           /* a tela é da carreira: menus.c não desenha */
 int fds_carreira_controle(int c, uint16_t v, uint16_t novo, int livre);

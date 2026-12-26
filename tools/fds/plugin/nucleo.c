@@ -16,7 +16,7 @@
 FdsSec *fds_sec; int fds_nsec;
 int fds_ligado;
 
-static const FdsModulo *const modulos[] = { &fds_gameplay, &fds_remendos, &fds_imagens, &fds_blocos, &fds_rostos, &fds_dribles, &fds_cameras, &fds_menus, &fds_audio, &fds_carreira, &fds_estadios, &fds_movimento, &fds_clubes, &fds_atributos, &fds_efeitos, &fds_frente, &fds_comandos };
+static const FdsModulo *const modulos[] = { &fds_gameplay, &fds_remendos, &fds_imagens, &fds_blocos, &fds_rostos, &fds_dribles, &fds_cameras, &fds_menus, &fds_audio, &fds_carreira, &fds_estadios, &fds_movimento, &fds_clubes, &fds_atributos, &fds_efeitos, &fds_frente, &fds_comandos, &fds_taticas, &fds_nativo_mod };
 /* O Studio procura esta linha no executável para saber o que esta cópia do jogo entende. Os nomes são os dos módulos dele. */
 static const char entende[] = "br.fds.modulos=database,textures,gameplay,menus,audio,career,dribbles,animations,stadiums,cameras;";
 #define NMOD ((int)(sizeof modulos / sizeof *modulos))
@@ -25,7 +25,7 @@ static char *texto;                     /* projeto.fds inteiro; as seções apon
 static uint32_t quadro;
 static FILE *eventos;
 static int cpu_x_cpu; static uint32_t piloto_ate;
-static int piloto, time_a, time_b, levou;   /* ver "piloto" */
+static int piloto, time_a, time_b, levou, como;   /* ver "piloto" */
 
 /* ---- arquivos ---- */
 #ifdef _WIN32
@@ -261,11 +261,11 @@ static void solta_controles(void) {
 
 /* ---- piloto ---- leva do início do jogo até a partida apertando os botões que confirmam cada tela.
  * [teste] partida = 1, time_a, time_b (números do jogo; -1 = o que a tela oferecer), tempo_a/b... */
-int fds_no_menu(void) { return r8(FASE) == 4 && r32(0x801026A0u) == (int32_t)0x80102678u && r32(0x800F1924u) == 0xC; }
+int fds_no_menu(void) { return fds_nativo() ? fds_nativo_menu() : r8(FASE) == 4 && r32(0x801026A0u) == (int32_t)0x80102678u && r32(0x800F1924u) == 0xC; }
 static int pilota(const PSXModPadFrame *e, PSXModPadOutput *s) {
     int f = quadro % 50;                /* botões: 0 = apertado */
     (void)e;
-    if (!piloto) return 0;
+    if (!piloto || (piloto == 1 && fds_nativo() && (fds_nativo_menu() || (fds_nativo_nossa() && (r8(FASE) > 4 || r8(0x80075781u)))))) return 0;     /* com o menu do projeto, quem leva daqui é nativo.c */
     if (piloto == 1 && fds_no_menu() && r8(0x800F1A80u)) { if (quadro % 16 < 4) s->buttons &= ~(1u << 4); return 1; }   /* volta para "Partida" */
     if (f < 4) s->buttons &= ~(1u << 13);
     else if (piloto == 1 && f >= 25 && f < 29) s->buttons &= ~(1u << 3);
@@ -295,7 +295,9 @@ int fds_bola_rola(void) {               /* 1 = rolando; senão aperta por quem e
 
 int fds_pilotando(void) { return piloto == 1; }
 int fds_piloto_no_controle(void) { return piloto != 0; }
-void fds_joga(int a, int b, int cpu) { time_a = a; time_b = b; cpu_x_cpu = cpu; piloto = 1; piloto_ate = quadro + 60 * 90; }
+void fds_piloto_pede(int *a, int *b, int *cpu) { *a = time_a; *b = time_b; *cpu = cpu_x_cpu ? 1 : como; }
+void fds_piloto_para(void) { if (piloto == 1) piloto = 0; }
+void fds_joga(int a, int b, int cpu) { time_a = a; time_b = b; cpu_x_cpu = cpu == 1; como = cpu; piloto = 1; piloto_ate = quadro + 60 * 90; }
 
 static uint8_t contra[2][32];           /* gol contra, por lado e ordem: o jogo só guarda o do último */
 /* Súmula: gols [lado, lugar, passe, minuto, contra], cartões [lado, lugar, 1 amarelo | 2 vermelho] e quem entrou em campo.
@@ -324,7 +326,10 @@ void fds_no_jogo(CPUState *cpu) {
     if (apito) {                        /* prorrogação, gol de ouro e pênaltis: quem sabe é o jogo */
         int t = r8(TEMPO), fim; apito = 0;
         fim = t && (t >= 3 || (psx_mod_call_guest(cpu, t == 1 ? 0x80108C24u : 0x80108DACu, cpu->gpr[31], 0, 0, 0, 0) & 255));
-        fds_evento(fim ? "apito_final" : "intervalo", NULL); if (fim) sumula(); fds_menus_apito(fim); fds_carreira_apito(fim);
+        fds_evento(fim ? "apito_final" : "intervalo", NULL); if (fim) sumula();
+        /* 80108E50: "a prorrogação já decidiu?"; com pênaltis pela frente a tela do fim espera a disputa */
+        if (t != 3 || (psx_mod_call_guest(cpu, 0x80108E50u, cpu->gpr[31], 0, 0, 0, 0) & 255)) fds_menus_apito(fim);
+        fds_carreira_apito(fim);
     }
     fds_menus_sons(cpu); fds_audio_no_jogo(cpu);
 }

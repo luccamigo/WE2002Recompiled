@@ -1,5 +1,6 @@
 /* Gameplay: cada ajuste em 100 (ou 0, nos que somam) deixa a rotina original intocada. */
 #include "fds.h"
+#include "taticas.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,15 +57,6 @@ static void carrega(void) {
  * O jogo original põe cada um no lugar só pela bola; aqui o lugar também depende de quem está com ela. */
 static struct { int tem[2], d[2][20]; double com; } forma_[2];  /* com: 0 = sem a bola, 1 = com ela, e o caminho entre as duas */
 static int transicao = 30;              /* quadros para o time passar de uma forma para a outra */
-static void le_formas(int t, const FdsSec *s) {
-    static const char *const nome[2] = { "sem_bola", "com_bola" };
-    for (int f = 0; f < 2; f++) {
-        int q[20];
-        if (fds_lista(fds_txt(s, nome[f], ""), q, 20) != 20) continue;
-        for (int i = 0; i < 20; i++) q[i] = q[i] < 0 ? 0 : q[i] > (i & 1 ? 104 : 48) ? (i & 1 ? 104 : 48) : q[i];
-        memcpy(forma_[t].d[f], q, sizeof q); forma_[t].tem[f] = 1;
-    }
-}
 /* quem tem a bola; solta, vale o último que tocou */
 static void posse(void) {
     int d = r8(DONO), t; if (d < 1 || d > 22) d = r8(0x8007B843u);
@@ -72,15 +64,14 @@ static void posse(void) {
     t = r8(fds_jog(d) + J_TIME) & 1;
     for (int i = 0; i < 2; i++) { double alvo = i == t, passo = 1.0 / transicao, x = alvo - forma_[i].com; forma_[i].com += x > passo ? passo : x < -passo ? -passo : x; }
 }
-/* [tatica] times = vagas que jogam assim; campo ausente segue o ajuste geral */
+int fds_gameplay_geral(int i) { return v[MENTE + i]; }
+/* o que vale agora para cada time: a tática em uso (taticas.c); campo ausente segue o ajuste geral */
 static void taticas(void) {
-    const FdsSec *s;
-    for (int t = 0; t < 2; t++) forma_[t].tem[0] = forma_[t].tem[1] = 0;
-    for (int t = 0; t < 2; t++) memcpy(vt[t], v, sizeof v);
-    for (int n = 0; (s = fds_acha("tatica", n)) != NULL; n++) {
-        int q[8], k = fds_lista(fds_txt(s, "times", ""), q, 8);
-        for (int t = 0; t < 2; t++) for (int j = 0; j < k; j++) if (q[j] == r8(TIMES + t))
-            { for (int i = MENTE; i <= PRESSAO; i++) { int x = fds_num(s, def[i].nome, v[i]); vt[t][i] = x < def[i].min ? def[i].min : x > def[i].max ? def[i].max : x; } le_formas(t, s); }
+    for (int t = 0; t < 2; t++) {
+        const FdsTatica *k = fds_tatica(t, fds_tatica_ativa(t));
+        memcpy(vt[t], v, sizeof v);
+        for (int i = 0; i < TA_CAMPOS; i++) if (k->e[i] != TA_GERAL) vt[t][MENTE + i] = k->e[i];
+        for (int f = 0; f < 2; f++) { forma_[t].tem[f] = k->tem >> f & 1; for (int i = 0; i < 20; i++) forma_[t].d[f][i] = k->d[f][i]; }
     }
 }
 
@@ -387,7 +378,7 @@ static int s16(uint32_t a) { return (int16_t)r16(a); }
 static int entre(int x, int a, int b) { return x < a ? a : x > b ? b : x; }
 static int raiz(int n) { int r = 0; for (int b = 1 << 15; b; b >>= 1) if ((int64_t)(r + b) * (r + b) <= n) r += b; return r; }
 
-#define CASAS 0x80061E18u               /* formação em campo: 20 bytes por time, dez x e dez y */
+#define CASAS TA_CASAS
 /* alvos: no mesmo instante, o lugar que o jogo daria e o que a forma dá, somados sem e com a bola */
 static int alvos_; static double alvo_[2][23][5];
 /* a conta do jogo, com o jogador na casa da forma f; sem a forma, na dele mesmo */
@@ -400,8 +391,9 @@ static void lugar(CPUState *cpu, int t, int i, int f, int *x, int *z) {
 }
 static int posto(CPUState *cpu) {       /* (jogador, &x, &z): lugar dele na formação para a bola de agora */
     uint32_t p = cpu->gpr[4], px = cpu->gpr[5], pz = cpu->gpr[6]; int funcao = r8(p + 0x325), frente = r8(p + J_LADO) ? -1 : 1, x, z, m, t = r8(p + J_TIME) & 1;
-    const int *w = vt[t], id = r8(p + J_ID), formas = (forma_[t].tem[0] || forma_[t].tem[1]) && !goleiro(p) && id > 1 && id < 23 && r8(SUBFASE) == 1;
-    if (!w[LINHA] && !w[AVANCO] && w[LARG] == 100 && w[COMPACTO] == 100 && !formas && !fds_nota(p, N_COORDENA)) return 0;
+    const int *w = vt[t], id = r8(p + J_ID), formas = (forma_[t].tem[0] || forma_[t].tem[1]) && !goleiro(p) && id > 1 && id < 23 && r8(SUBFASE) == 1,
+        ordens = r8(SUBFASE) == 1 && (fds_tatica_ordem(p, 0) || fds_tatica_ordem(p, 1));
+    if (!w[LINHA] && !w[AVANCO] && w[LARG] == 100 && w[COMPACTO] == 100 && !formas && !ordens && !fds_nota(p, N_COORDENA)) return 0;
     if (formas) {
         const int i = (id - 2) % 11; const double c = forma_[t].com; int a[2] = { 0, 0 }, b[2] = { 0, 0 };
         if (c < 1) lugar(cpu, t, i, 0, &a[0], &a[1]);
@@ -416,8 +408,10 @@ static int posto(CPUState *cpu) {       /* (jogador, &x, &z): lugar dele na form
     m = funcao <= 8 ? w[LINHA] * 2 : funcao <= 13 ? w[LINHA] + w[AVANCO] : w[AVANCO] * 2;   /* zaga, meio, ataque */
     fds_efeito_posto(p, &x, &z);
     x += frente * m * 130;                                                                  /* 260 unidades = 1 m */
+    z = fds_pct(z, w[LARG]);
+    if (ordens) fds_tatica_posto(t, (id - 2) % 11, frente, forma_[t].com, &x, &z);
     w16(px, (uint16_t)entre(x, -0x32A0, 0x32A0));
-    w16(pz, (uint16_t)entre(fds_pct(z, w[LARG]), -0x2070, 0x2070));
+    w16(pz, (uint16_t)entre(z, -0x2070, 0x2070));
     return 1;
 }
 
@@ -438,11 +432,11 @@ static void escolhe_pressao(void) {
     int quantos;
     if (r8(SUBFASE) != 1 || dono < 1 || dono > 22) return;
     b = fds_jog(dono); lado = r8(b + J_LADO); quantos = vt[(r8(b + J_TIME) & 1) ^ 1][PRESSAO];
-    if (!quantos) return;
     for (int i = 1; i < 23; i++) {
         uint32_t p = fds_jog(i); int dx = s16(p + J_X) - s16(b + J_X), dz = s16(p + J_Z) - s16(b + J_Z);
         d[i] = !r8(p + 1) || goleiro(p) || r8(p + J_LADO) == lado || !r8(p + 0x334) || i == r8(0x8007B846u + 2 * (lado ^ 1)) ? 0x7FFFFFFF : dx * dx + dz * dz;
     }
+    for (int i = 1; i < 23; i++) if (d[i] < 6500 * 6500 && fds_tatica_ordem(fds_jog(i), 0) == TA_PRESSIONA) { aperta |= 1u << i; d[i] = 0x7FFFFFFF; }       /* a ordem dele é essa, além dos outros */
     for (int n = 0; n < quantos; n++) {
         int m = 0;
         for (int i = 1; i < 23; i++) if (d[i] < (m ? d[m] : 6500 * 6500)) m = i;      /* até 25 m */
@@ -451,14 +445,23 @@ static void escolhe_pressao(void) {
     }
 }
 static int pensa(CPUState *cpu) {       /* a IA de um jogador; depois dela, quem pressiona troca de destino */
-    uint32_t p = cpu->gpr[4], b; int id = r8(p + J_ID), vai = id < 23 && (aperta >> id & 1); FdsEmp e = { 0 };
-    if (id > 22 || (!vai && !fds_nota(p, N_VISAO))) return 0;
+    uint32_t p = cpu->gpr[4], b; int id = r8(p + J_ID), vai = id < 23 && (aperta >> id & 1), t = r8(p + J_TIME) & 1, ordem; FdsEmp e = { 0 };
+    ordem = id < 23 && r8(SUBFASE) == 1 && r8(DONO) != id ? fds_tatica_ordem(p, forma_[t].com > .5) : 0;
+    if (id > 22 || (!vai && !ordem && !fds_nota(p, N_VISAO))) return 0;
     if (!vai && fds_efeito_atraso(p)) { w16(p + J_APERTA, 0); w16(p + J_SEGURA, r16(p + 0x36E)); w8(p + 0x336, 0); return 1; }     /* o que o jogo faz nos quadros em que ele não pensa */
     fds_efeito_pensa(&e, p);
     func_override_call_original(cpu);
     fds_nota_volta(&e);
     if (!vai) fds_efeito_marca(p);
-    if (!vai || r8(p + J_ACAO) != 7) return 1;              /* só quem está correndo sem bola */
+    if ((!vai && !ordem) || r8(p + J_ACAO) != 7) return 1;  /* só quem está correndo sem bola */
+    if (!vai) {                                             /* a ordem vale até para quem ia sair do lugar por conta própria */
+        int x = s16(p + 0x35A), z = s16(p + 0x35C), dx, dz;
+        fds_tatica_posto(t, (id - 2) % 11, r8(p + J_LADO) ? -1 : 1, forma_[t].com, &x, &z);
+        x = entre(x, -0x32A0, 0x32A0); z = entre(z, -0x2070, 0x2070); dx = x - s16(p + J_X); dz = z - s16(p + J_Z);
+        w16(p + 0x35A, (uint16_t)x); w16(p + 0x35C, (uint16_t)z);
+        if (dx * dx + dz * dz > 1800 * 1800) w16(p + J_SEGURA, r16(p + J_SEGURA) | r16(0x80075888u + 2u * r8(p + J_CTRL)));     /* longe, vai correndo */
+        return 1;
+    }
     b = fds_jog(r8(DONO));
     w16(p + 0x35A, r16(b + J_X)); w16(p + 0x35C, r16(b + J_Z));
     w8(p + 0x34B, 0x30);

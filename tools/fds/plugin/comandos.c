@@ -3,6 +3,7 @@
  * Sem a seção, nada muda. As setas saem do direcional durante o jogo: com L2 elas chamam as táticas.
  * Proteger, cercar e bote são passos próprios, como os dribles: enquanto valem, a rotina do jogador não roda. */
 #include "fds.h"
+#include "taticas.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -205,7 +206,8 @@ static void quadro(void) {
     for (int c = 0; c < 4; c++) {       /* L2 + seta: espera firmar, para a diagonal não virar duas */
         int s = vale && r8(FASE) == 6 && r8(PARADA) != 1 && (segura(c) & B_L2) ? seta[c] : 0;
         if (s != at[c].s) { at[c].s = s; at[c].n = 0; if (!s) at[c].foi = 0; }
-        else if (s && ++at[c].n == 5 && !at[c].foi) { at[c].foi = 1; conta[5]++; fds_evento("atalho", "\"controle\":%d,\"setas\":%d", c, s); }
+        else if (s && ++at[c].n == 5 && !at[c].foi) { at[c].foi = 1; conta[5]++; fds_evento("atalho", "\"controle\":%d,\"setas\":%d", c, s);
+            for (int i = 1; i < 23; i++) if (r8(fds_jog(i) + J_CTRL) == c) { fds_tatica_atalho(r8(fds_jog(i) + J_TIME) & 1, s); break; } }
     }
 }
 static void zera(void) { memset(lance, 0, sizeof lance); memset(insiste, 0, sizeof insiste); }
