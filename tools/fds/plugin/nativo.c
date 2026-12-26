@@ -68,33 +68,42 @@ static void lados(CPUState *cpu) {      /* quem controla cada time: 0 você em c
     w8(p, (uint8_t)q[m][0]); w8(p + 1, (uint8_t)q[m][1]); w8(p + 2, 0); w8(p + 3, 0);
     w8(HUMANOS, (uint8_t)g(cpu, 0x8008C9A8u, p, 0, 0));
 }
-/* cor média da camisa: a peça de 24 x 33 e as 16 cores que o mod do Brasileirão deixa em SELECT2.BIN; 0 se o time é o do jogo */
-static int camisa(uint32_t k, int c[3]) {
-    static const uint8_t outra[6] = { 0, 50, 50, 12, 18, 50 };     /* quanto a segunda cor ocupa: liso, listras, aros, faixa, peito, metade */
+/* as duas cores da camisa e quanto a segunda ocupa: a peça de 24 x 33 e as 16 cores que o mod do Brasileirão deixa em SELECT2.BIN; 0 se o time é o do jogo */
+typedef struct { int c[2][3], m[2]; } Camisa;
+static int camisa(uint32_t k, Camisa *s) {
+    static const uint8_t outra[6] = { 0, 50, 50, 25, 18, 50 };     /* liso, listras, aros, faixa, peito, metade */
     const uint32_t cores = 0x800F5040u + 32 * k; uint32_t p = (uint32_t)r32(0x80102210u + 4 * k);
     if (p < 0x800CB000u || p > 0x80120000u) return 0;
     for (int i = 0; i < 16; i++, p += 10) {
         if (r8(p + 9) != k) return 0;
         if (r8(p) == 24 && r8(p + 1) == 33 && r8(p + 3) == 200 && r8(p + 2) < 144) {
-            const int m = outra[r8(p + 2) / 24], a = r16(cores + 30) & 0x7FFF, b = r16(cores + 12) & 0x7FFF;
-            for (int n = 0; n < 3; n++) c[n] = ((a >> n * 5 & 31) * (100 - m) + (b >> n * 5 & 31) * m) * 255 / 3100;
+            const int v[2] = { r16(cores + 30), r16(cores + 12) };
+            s->m[1] = outra[r8(p + 2) / 24]; s->m[0] = 100 - s->m[1];
+            for (int n = 0; n < 6; n++) s->c[n / 3][n % 3] = (v[n / 3] >> n % 3 * 5 & 31) * 255 / 31;
             return 1;
         }
         if (r8(p + 8) == 255) return 0;
     }
     return 0;
 }
-/* o que ficou no automático: titular dos dois; se confunde, muda o visitante, e só depois o da casa */
+static int longe(const int *a, const int *b) {      /* o tom pesa mais que o claro e escuro */
+    const int r = a[0] - b[0], v = a[1] - b[1], z = a[2] - b[2], luz = (30 * r + 59 * v + 11 * z) / 100;
+    return luz * luz + 9 * ((r - luz) * (r - luz) + (z - luz) * (z - luz)) / 4;
+}
+/* o que ficou no automático: titular dos dois; se confunde, muda o visitante, e só depois o da casa. Confunde quando a cor
+   média é próxima ou quando mais de 30% das duas camisas têm a mesma cor (listrado de preto contra preto liso) */
 static int combina(int ta, int tb, int a, int b, int *ka, int *kb) {
-    static const uint8_t ordem[4][2] = { { 0, 0 }, { 0, 1 }, { 1, 0 }, { 1, 1 } }; int c[2][2][3], melhor = -1;      /* o tom pesa mais que o claro e escuro */
-    for (int j = 0; j < 2; j++) if (!camisa((uint32_t)(ta * 2 + j), c[0][j]) || !camisa((uint32_t)(tb * 2 + j), c[1][j])) return 0;
+    static const uint8_t ordem[4][2] = { { 0, 0 }, { 0, 1 }, { 1, 0 }, { 1, 1 } }; Camisa c[2][2]; int melhor = -1;
+    for (int j = 0; j < 2; j++) if (!camisa((uint32_t)(ta * 2 + j), &c[0][j]) || !camisa((uint32_t)(tb * 2 + j), &c[1][j])) return 0;
     for (int i = 0; i < 4; i++) {
-        const int x = ordem[i][0], y = ordem[i][1]; int v[3], luz, d;
+        const int x = ordem[i][0], y = ordem[i][1]; const Camisa *p = &c[0][x], *q = &c[1][y]; int v[2][3], d, igual = 0, nota;
         if ((a && x != (a > 1)) || (b && y != (b > 1))) continue;
-        for (int n = 0; n < 3; n++) v[n] = c[0][x][n] - c[1][y][n];
-        luz = (30 * v[0] + 59 * v[1] + 11 * v[2]) / 100; d = luz * luz + 9 * ((v[0] - luz) * (v[0] - luz) + (v[2] - luz) * (v[2] - luz)) / 4;
-        if (d > melhor) { melhor = d; *ka = x; *kb = y; }
-        if (d >= 90 * 90) break;
+        for (int n = 0; n < 3; n++) { v[0][n] = (p->c[0][n] * p->m[0] + p->c[1][n] * p->m[1]) / 100; v[1][n] = (q->c[0][n] * q->m[0] + q->c[1][n] * q->m[1]) / 100; }
+        for (int n = 0; n < 4; n++) if (longe(p->c[n / 2], q->c[n % 2]) < 80 * 80) igual += p->m[n / 2] < q->m[n % 2] ? p->m[n / 2] : q->m[n % 2];
+        d = longe(v[0], v[1]); if (igual > 100) igual = 100;
+        nota = d / 100 * (101 - igual);
+        if (nota > melhor) { melhor = nota; *ka = x; *kb = y; }
+        if (d >= 90 * 90 && igual <= 30) { *ka = x; *kb = y; break; }
     }
     return 1;
 }

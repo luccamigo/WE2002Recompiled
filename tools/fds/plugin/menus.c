@@ -512,15 +512,20 @@ static void desenha_item(Item *i, int foco) {
 }
 static void desenha(void) {
     static int vazia = 1; int alguma = 0, conv, av; Tela *t;
-    const int capa = fds_nativo_cobre();
+    const int capa = fds_nativo_cobre(); int forca[4], de[4], algum_f = 0;
     if (fds_carreira_ocupa() || fds_frente_ocupa()) { vazia = 0; return; }
     conv = !npilha && fds_carreira_convida(); av = fds_tatica_aviso() && fds_partida();
     for (int i = 0; i < ntela; i++) { float alvo = (float)vista(&tela[i]), p = tela[i].dur > 0 && tela[i].trans ? 1000.f / 60 / (float)tela[i].dur : 1; t = &tela[i];
         t->ani = t->ani < alvo ? (t->ani + p > 1 ? 1 : t->ani + p) : t->ani > alvo ? (t->ani - p < 0 ? 0 : t->ani - p) : t->ani; alguma |= t->ani > 0; }
-    if (!alguma && !conv && !capa && !av && vazia) return;
+    for (int c = 0; c < 4; c++) algum_f |= forca[c] = fds_partida() ? fds_passe_forca(c, &de[c]) : 0;
+    if (!alguma && !conv && !capa && !av && !algum_f && vazia) return;
     if (vazia) tela_liga();
-    vazia = !alguma && !conv && !capa && !av;
+    vazia = !alguma && !conv && !capa && !av && !algum_f;
     tela_comeca(); if (av) fds_frente_aviso();
+    for (int c = 0; c < 4; c++) if (forca[c] > 0) {     /* força do passe: barra em cima do nome de quem está com a bola */
+        float x = de[c] < 12 ? 78.f : 936.f; tela_ret(x, 600, 252, 12, 0x15181CE0u, 0x15181CE0u, 6, 0, 0);
+        tela_ret(x + 2, 602, 8 + 240 * forca[c] / 100.f, 8, 0xFFFFFFFFu, 0xFFFFFFFFu, 4, 0, 0);
+    }
     if (capa) { tela_muda(0, 0, 1, 1); tela_ret(-4000, -4000, 9280, 8720, 0x15181CFFu, 0x15181CFFu, 0, 0, 0); tela_texto(0, 26, 640 - tela_largura(0, 26, "Carregando") / 2, 628, 0xFFFFFFB0u, "Carregando"); }
     for (int feita = 0;;) {             /* da mais antiga para a mais nova; os painéis ficam embaixo */
         Tela *m = NULL; float e, r, dx = 0, dy = 0, z = 1, a = 1;

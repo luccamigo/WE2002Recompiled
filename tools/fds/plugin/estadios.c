@@ -240,7 +240,7 @@ static int desenha(CPUState *cpu) {
         const Pedaco *p = &P[i]; int o = 0; uint32_t s = cpu->gpr[29];
         if (p->marca & 2 || !p->nf || fora_da_vista(p)) continue;
         if (p->marca & 1 && ((int64_t)p->nx * olho[0] + (int64_t)p->nz * olho[2]) / 4096 > p->d) {
-            if (kind == 1 || olho[1] > p->topo) { fora_++; continue; }
+            if (kind == 1 || olho[1] > p->topo || fds_camera_de_fora()) { fora_++; continue; }
             o = 1;
         }
         if (p->marca & 4) o = 2; else w32(est[o] + 8, (int8_t)(p->marca >> 8) * 64);

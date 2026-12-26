@@ -129,9 +129,12 @@ void fds_piloto_pede(int *a, int *b, int *cpu);        /* os times e o controle 
 void fds_piloto_para(void);
 int fds_no_menu(void);                  /* no menu principal, com a lista aberta */
 uint32_t fds_quadro(void);               /* quadros desde que o jogo abriu */
-int fds_camera_giro(void);              /* cameras.c: quanto a vista está girada, em 1/256 de volta */
+int fds_camera_giro(void);
+int fds_camera_de_fora(void);              /* cameras.c: quanto a vista está girada, em 1/256 de volta */
 int fds_dribla(CPUState *cpu, uint32_t ficha);   /* dribles.c: 1 = o passo deste jogador já foi feito */
 int fds_fifa(void);                     /* comandos.c: os botões do projeto são os novos */
+void fds_passe_carrega(uint32_t ficha, int controle);  /* X segurado: guarda o passe até soltar; mexe nos botões, quem chama devolve */
+int fds_passe_forca(int controle, int *ficha);  /* 0 a 100 enquanto carrega */
 int fds_comanda(CPUState *cpu, uint32_t ficha);  /* o mesmo de fds_dribla, para proteger, cercar e bote */
 int fds_comando_segura(uint32_t ficha); /* 1 = a bola está protegida e ele não a toma */
 

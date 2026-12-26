@@ -137,7 +137,13 @@ static int desenha(CPUState *cpu) {
     for (int i = 1; i < ATORES; i++) if (era[i]) w32(fds_jog(i) + 0x1C, era[i]);
     return 1;
 }
-PSX_MOD_CONSTRUCTOR(registra_fds_movimento) { FDS_TROCA("atores", 0x800115E0u, desenha, 0x27BDFF00u, 0x3C188007u, 0x271854E0u, 0x271807D4u); }
+/* De longe o jogo pula os triângulos menores que 2 pontos (deixa 1 a cada N): some a cabeça. De câmera do projeto, desenha todos. */
+static int atores(CPUState *cpu) {
+    uint8_t n = r8(0x800649C4u);
+    if (!n || !fds_camera_de_fora()) return desenha(cpu);
+    w8(0x800649C4u, 0); if (!desenha(cpu)) func_override_call_original(cpu); w8(0x800649C4u, n); return 1;
+}
+PSX_MOD_CONSTRUCTOR(registra_fds_movimento) { FDS_TROCA("atores", 0x800115E0u, atores, 0x27BDFF00u, 0x3C188007u, 0x271854E0u, 0x271807D4u); }
 
 /* ---- ritmo ---- quantas vezes o passo deste jogador roda agora: 0 (espera), 1 ou mais */
 int fds_ritmo(uint32_t p) {

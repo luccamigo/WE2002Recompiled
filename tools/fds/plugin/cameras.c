@@ -20,13 +20,14 @@
 enum { BOLA, JOGADOR, CENTRO }; enum { MUNDO, ATAQUE, FRENTE };
 typedef struct {
     char id[24], nome[40];
-    int segue, base, angulo, dist, altura, alvo, sobe, adianta, zoom, ac_x, ac_z, lim_x, lim_z, suave, vira;
+    int segue, base, angulo, dist, altura, alvo, sobe, adianta, zoom, ac_x, ac_z, lim_x, lim_z, suave, vira, firme, folga;
 } Camera;
 enum { MAX_CAM = 24 };
 static Camera cam[MAX_CAM]; static int ncam, atual;         /* atual: 0 = a do jogo, n = cam[n - 1] */
-static int botao = 0x100;
-static struct { double o[3], a[3], base; int ha, quadro; } est;
+static int botao = 0x100, anota;       /* anota: um evento por passo, para medir o movimento */
+static struct { double o[3], a[3], vo[3], va[3], base, lado, bola[2]; int ha, quadro, para[3]; } est;
 static int escolhido;                   /* ficha que o comando "segue" pôs no lugar do jogador com a bola; 0 = ninguém */
+static int mira[3];                     /* teste: x e z no lugar da bola; o terceiro diz se vale */
 static int gira, lente, cru[4], girado[4], preso_em[4];                  /* gira: oitavos de volta entre a vista e a lateral do jogo */
 
 static int nome_em(const char *v, const char *lista) {      /* posição da palavra na lista "a b c" */
@@ -49,6 +50,7 @@ static void carrega(void) {
         c->ac_x = fds_num(s, "acompanha_x", 100); c->ac_z = fds_num(s, "acompanha_z", 100);
         c->lim_x = fds_num(s, "limite_x", 13300); c->lim_z = fds_num(s, "limite_z", 8800);
         c->suave = fds_num(s, "suavidade", 80); c->vira = fds_num(s, "suavidade_giro", 92);
+        c->firme = fds_num(s, "firme", 0); c->folga = fds_num(s, "folga", 0);
     }
     s = fds_acha("cameras", 0);
     static const int bit[] = { 0x100, 0x200, 0x400, 1, 2, 4, 8, 0 };
@@ -75,6 +77,11 @@ static uint32_t seguido(void) {         /* quem a câmera "jogador" acompanha */
 static double volta(double a) { while (a > PI) a -= 2 * PI; while (a < -PI) a += 2 * PI; return a; }
 static double preso(double v, int m) { return v < -m ? -m : v > m ? m : v; }
 
+/* câmera firme: a vista anda como presa a uma mola sem balanço (nem o começo nem o fim do movimento dão tranco) */
+static double mola(double *v, double x, double para, double w) {
+    double d = x - para, t = *v + w * d, e = exp(-w);
+    *v = (*v - w * t) * e; return para + (d + t) * e;
+}
 static int filma(CPUState *cpu) {
     uint32_t para = cpu->gpr[4]; const Camera *c; double p[3], o[3], base, ang, k, lado;
     if (!atual) return 0;
@@ -83,27 +90,42 @@ static int filma(CPUState *cpu) {
     { uint32_t f = c->segue == JOGADOR ? seguido() : fds_jog(0), b = fds_jog(0);
       int ult = r8(0x8007B843u);
       lado = ult > 0 && ult < 23 && r8(fds_jog(ult) + J_LADO) ? -1 : 1;
+      if (est.ha && (int)fds_quadro() - est.quadro > 20) est.ha = 0;
       p[0] = c->segue == CENTRO ? 0 : r16(f + J_X); p[2] = c->segue == CENTRO ? 0 : r16(f + J_Z);
+      if (mira[2]) { p[0] = mira[0]; p[2] = mira[1]; }
+      if (c->firme) {                   /* os toques curtos da condução cabem na folga; na troca de posse, a vista vira devagar */
+          est.lado = est.ha ? est.lado + (lado - est.lado) * .04 : lado;
+          for (int i = 0; i < 2; i++) { double q = p[2 * i], g = est.bola[i]; est.bola[i] = !est.ha ? q : g < q - c->folga ? q - c->folga : g > q + c->folga ? q + c->folga : g; p[2 * i] = est.bola[i]; }
+      }
       p[1] = -c->alvo + (r16(b + J_Y) + 0x20) * c->sobe / 100.0;
       base = PI / 2;                    /* de frente para o campo, como a TV */
       if (c->base == ATAQUE) base = lado > 0 ? 0 : PI;
       if (c->base == FRENTE) { base = r8(f + J_FRENTE) * PI / 128; if (f == b) base = lado > 0 ? 0 : PI; }
-      if (est.ha && (int)fds_quadro() - est.quadro > 20) est.ha = 0;
-      if (est.ha && c->base != MUNDO) base = est.base + volta(base - est.base) * (100 - c->vira) / 100;
+            if (est.ha && c->base != MUNDO) base = est.base + volta(base - est.base) * (100 - c->vira) / 100;
       est.base = volta(base);
       ang = base + c->angulo * PI / 180;
       /* vista do campo: a câmera inteira anda à frente do lance; atrás do ataque ou do jogador, só o olhar vai à frente */
-      if (c->base == MUNDO) p[0] += lado * c->adianta;
+      if (c->base == MUNDO) p[0] += (c->firme ? est.lado : lado) * c->adianta;
       p[0] = preso(p[0], c->lim_x); p[2] = preso(p[2], c->lim_z);
       o[0] = p[0] * c->ac_x / 100 - cos(ang) * c->dist; o[1] = -c->altura; o[2] = p[2] * c->ac_z / 100 - sin(ang) * c->dist;
       if (c->base != MUNDO) { p[0] += cos(base) * c->adianta; p[2] += sin(base) * c->adianta; } }
     k = est.ha ? (100 - c->suave) / 100.0 : 1;
-    for (int i = 0; i < 3; i++) {
+    if (c->firme) for (int i = 0; i < 3; i++) {
+        double d;
+        if (!est.ha) { est.a[i] = p[i]; est.o[i] = o[i]; est.va[i] = est.vo[i] = 0; }
+        else { est.a[i] = mola(&est.va[i], est.a[i], p[i], 2 * k); est.o[i] = mola(&est.vo[i], est.o[i], o[i], 2 * k); }
+        /* o jogo gira a vista em degraus grossos: olho e alvo arredondam juntos, para a direção não ficar indo e voltando */
+        d = est.a[i] - est.o[i]; if (!est.ha || fabs(d - est.para[i]) > 1) est.para[i] = (int)floor(d + .5);
+        w32(para + 4 * i, (int)floor(est.o[i] + .5)); w32(para + 12 + 4 * i, (int)floor(est.o[i] + .5) + est.para[i]);
+    }
+    else for (int i = 0; i < 3; i++) {
         est.a[i] = est.ha ? est.a[i] + (p[i] - est.a[i]) * k : p[i];
         est.o[i] = est.ha ? est.o[i] + (o[i] - est.o[i]) * k : o[i];
         w32(para + 4 * i, (int)est.o[i]); w32(para + 12 + 4 * i, (int)est.a[i]);
     }
     est.ha = 1; est.quadro = (int)fds_quadro();
+    if (anota) fds_evento("camera_passo", "\"bola\":[%d,%d],\"lado\":%d,\"olho\":[%d,%d,%d],\"alvo\":[%d,%d,%d]", r16(JOG + J_X), r16(JOG + J_Z), (int)lado,
+        r32(para), r32(para + 4), r32(para + 8), r32(para + 12), r32(para + 16), r32(para + 20));
     w8(VISTA, 0); w8(GIRO, 0x40); w8(PERTO, 1);
     ang = atan2(est.a[2] - est.o[2], est.a[0] - est.o[0]);
     gira = (int)floor(volta(ang - PI / 2) / (PI / 4) + .5) & 7;
@@ -141,6 +163,7 @@ static int controle(CPUState *cpu) {    /* leitura de um controle: (porta, dados
     }
     return 1;
 }
+int fds_camera_de_fora(void) { return atual && lente; }      /* câmera do projeto filmando: nada entre ela e o campo */
 int fds_camera_giro(void) { return atual ? gira * 32 : 0; }
 
 static int comando(const char *a, char *r, int cap) {
@@ -150,11 +173,13 @@ static int comando(const char *a, char *r, int cap) {
         for (int i = 0; i < ncam && n < cap - 40; i++) n += snprintf(r + n, cap - n, "%s\"%s\"", i ? "," : "", cam[i].id);
         return n + snprintf(r + n, cap - n, "]}");
     }
+    if (!strncmp(a, "camera_anota ", 13)) { anota = a[13] == '1'; return snprintf(r, cap, "{\"anota\":%d}", anota); }
     if (!strncmp(a, "segue ", 6)) {
         int v = -1; fds_lista(a + 6, &v, 1);
         if (v < 0 || v > 22) return snprintf(r, cap, "{\"erro\":\"nao existe\"}");
         escolhido = v; est.ha = 0; return snprintf(r, cap, "{\"segue\":%d}", v);
     }
+    if (!strncmp(a, "camera_mira", 11)) { mira[2] = sscanf(a + 11, "%d %d", &mira[0], &mira[1]) == 2; est.ha = 0; return snprintf(r, cap, "{\"mira\":%d}", mira[2]); }
     if (!strncmp(a, "camera ", 7)) {
         int v = -1; fds_lista(a + 7, &v, 1);
         if (v < 0 || v > ncam) return snprintf(r, cap, "{\"erro\":\"nao existe\"}");
