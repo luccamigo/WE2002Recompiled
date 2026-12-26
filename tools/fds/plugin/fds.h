@@ -116,6 +116,7 @@ typedef struct {
 extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens, fds_blocos, fds_rostos, fds_dribles, fds_cameras, fds_menus, fds_audio, fds_carreira, fds_estadios, fds_movimento, fds_clubes, fds_atributos, fds_efeitos, fds_frente, fds_comandos, fds_taticas, fds_nativo_mod, fds_faixa;
 void fds_faixa_lista(uint32_t ot);     /* faixa.c: esconde as placas e o radar do jogo nesta lista de desenho */
 int fds_faixa_ativa(void);
+void fds_faixa_falta(int id, int cartao, int penalti);      /* aviso da falta: 0 = sem cartão, 1 = amarelo, 2 = vermelho, 3 = segundo amarelo */
 void fds_faixa_desenha(void);
 
 /* ---- animações (blocos.c) ---- 0 a 203 do jogo; 204 em diante, as novas do projeto */

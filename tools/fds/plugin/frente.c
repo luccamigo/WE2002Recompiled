@@ -268,11 +268,11 @@ static void d_escala(void) {
     tela_ret(424, 116, 432, 524, 0, 0, 0, 2, 0xFFFFFF80); cx(424, 116, 432, 2, 0xFFFFFF80); tela_ret(584, 60, 112, 112, 0, 0, 56, 0, 0);
     tela_ret(544, 552, 192, 88, 0, 0, 0, 2, 0xFFFFFF80); tela_corta(424, 116, 432, 80); tela_ret(576, 52, 128, 128, 0, 0, 64, 2, 0xFFFFFF80); tela_solta();
     for (int i = 0; i < 11; i++) {
-        int x, y; const int v = fds_escala(es_l, i), foco = es_i == i, m = es_m == i; float a, b; fds_escala_lugar(es_l, i, &x, &y);
+        int x, y; const int v = fds_escala(es_l, i), foco = es_i == i, m = es_m == i, fora = fds_escala_fora(es_l, i); const Cor disco = foco ? BRANCO : m ? OURO : fora ? 0x00000050 : cor; float a, b; fds_escala_lugar(es_l, i, &x, &y);
         a = 424 + 432.f * (float)y / 104; b = i ? 566 - (float)(x - 9) * 11.6f : 604;
-        tela_ret(a - 19, b - 19, 38, 38, foco ? BRANCO : m ? OURO : cor, foco ? BRANCO : m ? OURO : cor, 19, 2, foco || m ? TINTA : 0xFFFFFFFF);
-        tc(1, 19, a, b - 10, foco || m ? TINTA : BRANCO, campo(linha_jog(t, v), 0)[0] == '-' ? f_("%d", i + 1) : campo(linha_jog(t, v), 0));
-        tc(1, 15, a, b + 20, BRANCO, cabe(1, 15, es_nome(t, v), 100));
+        tela_ret(a - 19, b - 19, 38, 38, disco, disco, 19, 2, foco || m ? TINTA : fora ? 0xFFFFFF60 : 0xFFFFFFFF);
+        tc(1, 19, a, b - 10, foco || m ? TINTA : fora ? 0xFFFFFF80 : BRANCO, campo(linha_jog(t, v), 0)[0] == '-' ? f_("%d", i + 1) : campo(linha_jog(t, v), 0));
+        tc(1, 15, a, b + 20, fora ? 0xFFFFFF80 : BRANCO, fora ? "expulso" : cabe(1, 15, es_nome(t, v), 100));
     }
     for (int c = 0; c < 2; c++) {
         const float x = c ? 892 : 48, h = c ? 40 : 45; const int q = c ? es_n - 11 : 11;

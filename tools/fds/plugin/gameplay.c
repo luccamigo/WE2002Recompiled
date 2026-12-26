@@ -352,6 +352,29 @@ static int relogio(CPUState *cpu) {
 
 /* ---- arbitragem ---- */
 static int julgando, faltas, cartoes;   /* os ajustes, já com a disciplina de quem deu o carrinho */
+/* 0x8007B89C diz a falta: 1 = simples, 2 = amarelo, 3 = vermelho. Quem chama ainda pode mudar o valor, então ele é lido no quadro seguinte.
+   0x80075568 + time * 23 + vaga guarda os cartões do jogo: 1 = amarelo, 2 = dois amarelos, 4 ou mais = vermelho. */
+#define FALTA_TIPO 0x8007B89Cu
+#define CARTOES_DO_JOGO 0x80075568u
+static struct { uint32_t a, b; int amarelo; } apito;
+static int marca_falta(uint32_t a, uint32_t b) {
+    if (!fds_fifa()) return 0;
+    apito.a = a; apito.b = b; apito.amarelo = r8(CARTOES_DO_JOGO + (uint32_t)((r8(a + J_TIME) & 1) * 23 + r8(a + J_VAGA))); return 1;
+}
+static void apita(void) {
+    const int k = r8(FALTA_TIPO), lado = r8(apito.a + J_LADO) ? -1 : 1, x = (int16_t)r16(0x8007B820u) * lado, z = abs((int16_t)r16(0x8007B822u)); int c;
+    if (!apito.a) return;
+    c = k == 3 ? 2 : k != 2 ? 0 : apito.amarelo ? 3 : 1;
+    fds_evento("falta", "\"jogador\":%d,\"sofreu\":%d,\"cartao\":%d", r8(apito.a + J_ID), r8(apito.b + J_ID), c);
+    fds_faixa_falta(r8(apito.a + J_ID), c, x < -0x23E2 && z < 0x12F4); apito.a = 0;
+}
+static int carrinho(CPUState *cpu) {    /* a falta do carrinho é decidida em outra rotina */
+    const uint32_t a = cpu->gpr[4], b = cpu->gpr[5];
+    if (!fds_ligado || !fds_fifa()) return 0;
+    func_override_call_original(cpu);
+    if (cpu->gpr[2] & 255) marca_falta(a, b);
+    return 1;
+}
 static int falta(CPUState *cpu) {       /* (quem deu o carrinho, quem sofreu) → 1 = falta marcada */
     uint32_t a = cpu->gpr[4], b = cpu->gpr[5]; double d;
     if (!fds_ligado) return 0;
@@ -360,6 +383,7 @@ static int falta(CPUState *cpu) {       /* (quem deu o carrinho, quem sofreu) �
     julgando = faltas != 100 || cartoes != 100;
     func_override_call_original(cpu);
     julgando = 0;
+    if (cpu->gpr[2] && marca_falta(a, b)) return 1;
     if (cpu->gpr[2]) fds_evento("falta", "\"jogador\":%d,\"sofreu\":%d,\"cartao\":%d", r8(a + J_ID), r8(b + J_ID), r8(0x8007B89Cu));
     return 1;
 }
@@ -656,13 +680,19 @@ static int medidas(const char *a, char *r, int cap) {
 static void quadro(void) {
     static int era[3], posto_[3] = { -1, -1, -1 };
     taticas();
-    if (r8(FASE) != 6) { posto_[0] = posto_[1] = posto_[2] = -1; aperta = 0; return; }
+    if (r8(FASE) != 6) { posto_[0] = posto_[1] = posto_[2] = -1; aperta = 0; apito.a = 0; return; }
+    apita();
     trava(0x8007B8A5u, v[DIFIC] - 1, &era[0], &posto_[0]);
     for (int t = 0; t < 2; t++) trava(0x800758FFu + t, vt[t][MENTE] - 1, &era[1 + t], &posto_[1 + t]);
     demora(); escolhe_pressao(); posse(); mede(); mede_mapa();
 }
 
 static int comando(const char *a, char *r, int cap) {
+    if (!strncmp(a, "falta ", 6)) {     /* de teste: apita agora a falta deste tipo, de um jogador em outro */
+        int k = 0, q = 0, s = 0; if (sscanf(a + 6, "%d %d %d", &k, &q, &s) != 3 || k < 1 || k > 3 || q < 1 || q > 22 || s < 1 || s > 22 || !fds_fifa()) return 0;
+        w8(FALTA_TIPO, (uint8_t)k); w8(FALTA_TIPO - 0x58, (uint8_t)q); w8(FALTA_TIPO - 0x57, (uint8_t)s); w8(fds_jog(s) + J_ACAO, 0x10); w8(fds_jog(s) + J_PASSO, 0);
+        marca_falta(fds_jog(q), fds_jog(s)); w8(SUBFASE, 6); w8(SUBFASE + 1, 0); return snprintf(r, (size_t)cap, "{\"falta\":%d}", k);
+    }
     if (!strcmp(a, "gameplay")) {
         int n = snprintf(r, cap, "{");
         for (int i = 0; i < NP && n < cap - 48; i++) n += snprintf(r + n, cap - n, "%s\"%s\":%d", i ? "," : "", def[i].nome, v[i]);
@@ -716,5 +746,6 @@ PSX_MOD_CONSTRUCTOR(registra_fds_gameplay) {
     FDS_TROCA("saida", 0x800F3AC8u, sai_do_gol, 0x27BDFFC0u, 0xAFB00020u, 0x00808021u, 0xAFBF0038u);
     FDS_TROCA("maos", 0x8011A0C8u, alcanca, 0x27BDFFD8u, 0xAFB1001Cu, 0x00A08821u, 0x3C028007u);
     FDS_TROCA("contato", 0x80027880u, esbarra, 0x27BDFFC0u, 0xAFBE0038u, 0x0080F021u, 0xAFB60030u);
+    FDS_TROCA("carrinho", 0x800C9D2Cu, carrinho, 0x27BDFFD8u, 0xAFB00010u, 0x00808021u, 0xAFB10014u);
     FDS_TROCA("falta", 0x800B3C9Cu, falta, 0x27BDFFE0u, 0xAFB10014u, 0x00808821u, 0xAFB00010u);
 }
