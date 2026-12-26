@@ -113,7 +113,7 @@ typedef struct {
     void (*zera)(void);                 /* jogo reiniciado */
     int (*comando)(const char *arg, char *resp, int cap);      /* pedido do Studio; 0 = não é dele */
 } FdsModulo;
-extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens, fds_blocos, fds_rostos, fds_dribles, fds_cameras, fds_menus, fds_audio, fds_carreira, fds_estadios, fds_movimento, fds_clubes, fds_atributos, fds_efeitos, fds_frente, fds_comandos, fds_taticas, fds_nativo_mod, fds_faixa, fds_estatisticas;
+extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens, fds_blocos, fds_rostos, fds_dribles, fds_cameras, fds_menus, fds_audio, fds_carreira, fds_estadios, fds_movimento, fds_clubes, fds_atributos, fds_efeitos, fds_frente, fds_comandos, fds_taticas, fds_nativo_mod, fds_faixa, fds_estatisticas, fds_historico;
 void fds_faixa_lista(uint32_t ot);     /* faixa.c: esconde as placas e o radar do jogo nesta lista de desenho */
 int fds_faixa_ativa(void);
 void fds_faixa_falta(int id, int cartao, int penalti);      /* aviso da falta: 0 = sem cartão, 1 = amarelo, 2 = vermelho, 3 = segundo amarelo */
@@ -208,6 +208,13 @@ int fds_menus_espera(void);            /* a tela do apito espera os jogadores de
 void fds_menus_cena_acabou(void);
 void fds_conta_toque(uint32_t ficha, int que);  /* estatisticas.c: 1 = passe, 2 = chute */
 int fds_estatistica(const char *nome, size_t tam, int *v);
+void fds_conta_bloqueio(int id);        /* efeitos.c avisa: o defensor travou o chute que está no ar */
+int fds_minuto(void);                   /* minutos completos de jogo, com a prorrogação */
+int fds_gol_contra(int lado, int n);    /* o gol n deste lado foi contra? */
+void fds_hist_comeca(void);             /* historico.c: partida nova */
+int fds_hist_linhas(int lado);          /* tabela "numeros_a" e "numeros_b": quem jogou */
+int fds_hist_lugar(int lado, int linha);
+void fds_hist_celula(int lado, int linha, int coluna, char *o, int cap);
 void fds_segue(void);                   /* passa sozinho pelas telas do jogo até a bola rolar ou o menu principal */
 int fds_seguindo(void);
 int fds_nome_time(int t, char *o, int cap);     /* o do projeto ou o do jogo; devolve o tamanho */

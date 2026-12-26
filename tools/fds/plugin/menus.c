@@ -55,7 +55,7 @@ static int *var_de(const char *n, size_t t, int cria) {
     return &var[nvar++].v;
 }
 int *fds_menus_variavel(const char *n) { return var_de(n, strlen(n), 1); }
-static int minuto(void) {
+int fds_minuto(void) {
     int t = 9000 * (r8(DURACAO) + 1), q = r8(TEMPO), et = q > 1; if (et) t /= 3;
     int m = t ? (int)((int64_t)(t - r32(RELOGIO)) * (et ? 15 : 45) / t) : 0;
     return m + (q == 0 ? 0 : q == 1 ? 45 : q == 2 ? 90 : 105);
@@ -76,7 +76,7 @@ static int numero(const char *n, size_t t, int *v) {
     if (E("gols_b")) return *v = jogo ? r8(GOLS + 1) : 0, 1;
     if (E("pen_a")) return *v = jogo && r8(0x8007B83Bu) ? r8(0x8007570Cu) : 0, 1;   /* disputa de pênaltis */
     if (E("pen_b")) return *v = jogo && r8(0x8007B83Bu) ? r8(0x8007570Du) : 0, 1;
-    if (E("minuto")) return *v = jogo ? minuto() : 0, 1;
+    if (E("minuto")) return *v = jogo ? fds_minuto() : 0, 1;
     if (E("tempo")) return *v = r8(TEMPO) + 1, 1;
     if (E("num_time_a")) return *v = r8(TIMES), 1;
     if (E("num_time_b")) return *v = r8(TIMES + 1), 1;
@@ -400,11 +400,14 @@ static void faz(const char *a, Tela *de) {
 }
 
 /* ---- dados das listas ---- */
-static int linhas(const Item *i) { if (cameras_(i)) return fds_camera_quantas() + 1; if (i->dados && fds_partida()) return !strcmp(i->dados, "elenco_a") || !strcmp(i->dados, "elenco_b") ? 23 : 0; return i->nlin; }
+static int numeros_(const Item *i) { return i->dados && (!strcmp(i->dados, "numeros_a") || !strcmp(i->dados, "numeros_b")); }
+static int linhas(const Item *i) { if (cameras_(i)) return fds_camera_quantas() + 1; if (i->dados && fds_partida()) return !strcmp(i->dados, "elenco_a") || !strcmp(i->dados, "elenco_b") ? 23 : numeros_(i) ? fds_hist_linhas(i->dados[8] == 'b') : 0; return i->nlin; }
 static const char *celula(const Item *i, int l, int c, char *o, int cap) {
     const char *s; o[0] = 0;
     if (i->dados && fds_partida()) {    /* número, nome, situação */
-        int lado = i->dados[7] == 'b', vaga = l, t = r8(TIMES + (uint32_t)lado);
+        int lado = i->dados[numeros_(i) ? 8 : 7] == 'b', vaga = numeros_(i) ? fds_hist_lugar(lado, l) : l, t = r8(TIMES + (uint32_t)lado);
+        if (numeros_(i) && c) { fds_hist_celula(lado, l, c, o, cap); return o; }
+        if (numeros_(i)) { if (vaga >= 0) texto_jogo(0x80055FF8u + (uint32_t)(t * 23 + vaga) * 10u, o, cap, 10); return o; }
         if (c == 0) snprintf(o, (size_t)cap, "%d", r8(0x80064970u + (uint32_t)(lado * 23 + vaga)) + 1);
         else if (c == 1) texto_jogo(0x80055FF8u + (uint32_t)(t * 23 + vaga) * 10u, o, cap, 10);
         else if (c == 2) for (int k = 1; k < 23; k++) { uint32_t p = fds_jog(k); if (r8(p + J_TIME) == lado && r8(p + J_VAGA) == vaga) { int m = r32(0x800625E8u + (uint32_t)(lado * 23 + vaga) * 4u); snprintf(o, (size_t)cap, "%d%%", m > 0 ? (int)((int64_t)r32(p + J_FOLEGO) * 100 / m) : 0); break; } }

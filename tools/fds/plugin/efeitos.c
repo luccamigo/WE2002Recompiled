@@ -112,7 +112,7 @@ static void bloqueia(CPUState *cpu, uint32_t p, int id) {
     if (fds_sorte(1000) >= 1000 * lim((fds_nota(p, N_BLOQUEIO) - 45) * .009, 0, .45)) return;
     sai = (r8(JOG + J_RUMO) + 128 + fds_sorte(121) - 60) & 255; chute.ate = 0;
     interno = 1; psx_mod_call_guest(cpu, 0x800C26F4u, cpu->gpr[31], p, (uint32_t)sai, (uint32_t)(chute.forca * (25 + fds_sorte(20)) / 100), (uint32_t)fds_sorte(8)); interno = 0;
-    fds_evento("bloqueio", "\"jogador\":%d,\"chutou\":%d", id, chute.quem);
+    fds_conta_bloqueio(id); fds_evento("bloqueio", "\"jogador\":%d,\"chutou\":%d", id, chute.quem);
 }
 void fds_efeito_passo(CPUState *cpu, uint32_t p, int gasto) {
     int id = r8(p + J_ID), max = r8(p + 0x34D);

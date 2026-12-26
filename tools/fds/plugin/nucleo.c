@@ -1,5 +1,6 @@
 /* Núcleo do FDS dentro do jogo: pacote, recarga ao vivo, eventos, comandos e modo de teste. */
 #include "fds.h"
+#include "historico.h"
 #include <ctype.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -16,7 +17,7 @@
 FdsSec *fds_sec; int fds_nsec;
 int fds_ligado;
 
-static const FdsModulo *const modulos[] = { &fds_gameplay, &fds_remendos, &fds_imagens, &fds_blocos, &fds_rostos, &fds_dribles, &fds_cameras, &fds_menus, &fds_audio, &fds_carreira, &fds_estadios, &fds_movimento, &fds_clubes, &fds_atributos, &fds_efeitos, &fds_frente, &fds_comandos, &fds_taticas, &fds_nativo_mod, &fds_faixa, &fds_estatisticas };
+static const FdsModulo *const modulos[] = { &fds_gameplay, &fds_remendos, &fds_imagens, &fds_blocos, &fds_rostos, &fds_dribles, &fds_cameras, &fds_menus, &fds_audio, &fds_carreira, &fds_estadios, &fds_movimento, &fds_clubes, &fds_atributos, &fds_efeitos, &fds_frente, &fds_comandos, &fds_taticas, &fds_nativo_mod, &fds_faixa, &fds_estatisticas, &fds_historico };
 /* O Studio procura esta linha no executável para saber o que esta cópia do jogo entende. Os nomes são os dos módulos dele. */
 static const char entende[] = "br.fds.modulos=database,textures,gameplay,menus,audio,career,dribbles,animations,stadiums,cameras;";
 #define NMOD ((int)(sizeof modulos / sizeof *modulos))
@@ -300,6 +301,7 @@ void fds_piloto_para(void) { if (piloto == 1) piloto = 0; }
 void fds_joga(int a, int b, int cpu) { time_a = a; time_b = b; cpu_x_cpu = cpu == 1; como = cpu; piloto = 1; piloto_ate = quadro + 60 * 90; }
 
 static uint8_t contra[2][32];           /* gol contra, por lado e ordem: o jogo só guarda o do último */
+int fds_gol_contra(int lado, int n) { return n >= 0 && n < 32 && contra[lado & 1][n]; }
 /* Súmula: gols [lado, lugar, passe, minuto, contra], cartões [lado, lugar, 1 amarelo | 2 vermelho] e quem entrou em campo.
  * Lugar é a posição no elenco, de 0 a 22. */
 static void sumula(void) {
@@ -329,7 +331,7 @@ void fds_no_jogo(CPUState *cpu) {
         fds_evento(fim ? "apito_final" : "intervalo", NULL); if (fim) sumula();
         /* 80108E50: "a prorrogação já decidiu?"; com pênaltis pela frente a tela do fim espera a disputa */
         if (t != 3 || (psx_mod_call_guest(cpu, 0x80108E50u, cpu->gpr[31], 0, 0, 0, 0) & 255)) fds_menus_apito(fim);
-        fds_carreira_apito(fim);
+        fds_hist_fecha(fim); fds_carreira_apito(fim);
     }
     fds_menus_sons(cpu); fds_audio_no_jogo(cpu);
 }

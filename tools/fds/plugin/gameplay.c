@@ -1,5 +1,6 @@
 /* Gameplay: cada ajuste em 100 (ou 0, nos que somam) deixa a rotina original intocada. */
 #include "fds.h"
+#include "historico.h"
 #include "taticas.h"
 #include <math.h>
 #include <stdlib.h>
@@ -372,6 +373,7 @@ static void apita(void) {
     if (!apito.a) return;
     c = k == 3 ? 2 : k != 2 ? 0 : apito.amarelo ? 3 : 1;
     fds_evento("falta", "\"jogador\":%d,\"sofreu\":%d,\"cartao\":%d", r8(apito.a + J_ID), r8(apito.b + J_ID), c);
+    fds_lance(L_FALTA, r8(apito.a + J_ID), r8(apito.b + J_ID), c, 0);
     fds_faixa_falta(r8(apito.a + J_ID), c, x < -0x23E2 && z < 0x12F4); apito.a = 0;
 }
 static int carrinho(CPUState *cpu) {    /* a falta do carrinho é decidida em outra rotina */
@@ -390,7 +392,7 @@ static int falta(CPUState *cpu) {       /* (quem deu o carrinho, quem sofreu) �
     func_override_call_original(cpu);
     julgando = 0;
     if (cpu->gpr[2] && marca_falta(a, b)) return 1;
-    if (cpu->gpr[2]) fds_evento("falta", "\"jogador\":%d,\"sofreu\":%d,\"cartao\":%d", r8(a + J_ID), r8(b + J_ID), r8(0x8007B89Cu));
+    if (cpu->gpr[2]) { fds_evento("falta", "\"jogador\":%d,\"sofreu\":%d,\"cartao\":%d", r8(a + J_ID), r8(b + J_ID), r8(0x8007B89Cu)); fds_lance(L_FALTA, r8(a + J_ID), r8(b + J_ID), r8(0x8007B89Cu) & 3, 0); }
     return 1;
 }
 static int sorteia(CPUState *cpu) {     /* sorteio do jogo; só interfere enquanto a falta é decidida */

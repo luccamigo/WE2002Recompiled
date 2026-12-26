@@ -2,6 +2,7 @@
  * frente do jogador; o movimento é um roteiro de chaves (corrida, giro e bola) sobre uma animação do jogo ou do projeto.
  * Enquanto o roteiro roda, a rotina do jogador é substituída; no fim (ou se alguém tomar a bola) o jogo assume de volta. */
 #include "fds.h"
+#include "historico.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -191,13 +192,14 @@ static void soma(CPUState *cpu, uint32_t p) { psx_mod_call_guest(cpu, 0x80026FD0
 
 static void larga(int id, uint32_t p, const char *por) {
     fds_evento("drible_fim", "\"nome\":\"%s\",\"jogador\":%d,\"como\":\"%s\",\"passos\":%d", lista[ativo[id].d - 1].id, id, por, ativo[id].t);
+    fds_lance(L_FINTA, id, 0, strcmp(por, "perdeu") != 0, 0);
     ativo[id].d = 0; w8(p + J_ACAO, 1); w8(p + J_PASSO, 0);
 }
 
 static int anda(CPUState *cpu, int id, uint32_t p) {        /* um passo do roteiro; 0 = a rotina do jogo continua daqui */
     const Drible *d = &lista[ativo[id].d - 1]; uint32_t b = bola(); int t = ativo[id].t, s = sentido() * ativo[id].esp, dono = r8(DONO);
     int f0 = ativo[id].f0, frente, vel, q, nq; Chave k; double x, z, c0 = cos(rad(f0)), s0 = sin(rad(f0));
-    if (r8(SUBFASE) != 1 || r8(p + J_ACAO) != 2 || r8(p + J_PASSO) != 0x7F) { ativo[id].d = 0; fds_evento("drible_fim", "\"nome\":\"%s\",\"jogador\":%d,\"como\":\"interrompido\",\"passos\":%d,\"acao\":%d", d->id, id, t, r8(p + J_ACAO)); return 0; }
+    if (r8(SUBFASE) != 1 || r8(p + J_ACAO) != 2 || r8(p + J_PASSO) != 0x7F) { ativo[id].d = 0; if (r8(SUBFASE) == 1) fds_lance(L_FINTA, id, 0, dono == id, 0); fds_evento("drible_fim", "\"nome\":\"%s\",\"jogador\":%d,\"como\":\"interrompido\",\"passos\":%d,\"acao\":%d", d->id, id, t, r8(p + J_ACAO)); return 0; }
     if (dono && dono != id) { larga(id, p, "perdeu"); return 0; }
     if (d->cancela) {                                       /* passe ou chute pedido no meio sai assim que o drible deixa */
         if (apertados(p) & 0xF0) ativo[id].tecla = apertados(p);
