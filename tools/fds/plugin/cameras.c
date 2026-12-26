@@ -19,7 +19,7 @@
 
 enum { BOLA, JOGADOR, CENTRO }; enum { MUNDO, ATAQUE, FRENTE };
 typedef struct {
-    char id[24], nome[40];
+    char id[24], nome[40], titulo[40];
     int segue, base, angulo, dist, altura, alvo, sobe, adianta, zoom, ac_x, ac_z, lim_x, lim_z, suave, vira, firme, folga;
 } Camera;
 enum { MAX_CAM = 24 };
@@ -41,7 +41,7 @@ static void carrega(void) {
     ncam = 0;
     for (int i = 0; ncam < MAX_CAM && (s = fds_acha("camera", i)); i++) {
         Camera *c = &cam[ncam++]; memset(c, 0, sizeof *c);
-        snprintf(c->id, sizeof c->id, "%s", fds_txt(s, "id", "")); snprintf(c->nome, sizeof c->nome, "%s", fds_txt(s, "nome", c->id));
+        snprintf(c->id, sizeof c->id, "%s", fds_txt(s, "id", "")); snprintf(c->nome, sizeof c->nome, "%s", fds_txt(s, "nome", c->id)); snprintf(c->titulo, sizeof c->titulo, "%s", fds_txt(s, "titulo", c->nome));
         c->segue = nome_em(fds_txt(s, "segue", "bola"), "bola jogador centro");
         c->base = nome_em(fds_txt(s, "referencia", "campo"), "campo ataque jogador");
         c->angulo = fds_num(s, "angulo", 0); c->dist = fds_num(s, "distancia", 7680); c->altura = fds_num(s, "altura", 2560);
@@ -63,7 +63,7 @@ static void carrega(void) {
 }
 static void usa(int n) {
     atual = n; est.ha = 0; if (!n) gira = 0;
-    host_osd_push(n ? cam[n - 1].nome : "Camera do jogo", 1500);
+    if (!fds_menu_aberto()) host_osd_push(n ? cam[n - 1].nome : "Camera do jogo", 1500);
     fds_evento("camera", "\"id\":\"%s\"", n ? cam[n - 1].id : "");
 }
 
@@ -151,6 +151,9 @@ static int controle(CPUState *cpu) {    /* leitura de um controle: (porta, dados
     func_override_call_original(cpu);
     v = (uint16_t)r16(h);
     fds_no_jogo(cpu);
+    if (r8(SUBFASE) == 11 && fds_partida() && fds_nativo()) {     /* na repetição, □ abriria a tela antiga de salvar no cartão; X pula, como Start */
+        int n = r16(p); if (n & 0x40) { n |= 0x800; v |= 0x800; } n &= ~0xC0; v &= ~0xC0; w16(h, v); w16(p, n);
+    }
     if (fds_menus_controle(c, h)) { cru[c] = v; girado[c] = (uint16_t)r16(h); return 1; }
     a = (uint16_t)r16(p);
     if (botao && (a & botao) && c == 0 && fds_partida() && r8(SUBFASE) <= 1) { usa((atual + 1) % (ncam + 1)); a &= ~botao; w16(p, a); }
@@ -164,6 +167,14 @@ static int controle(CPUState *cpu) {    /* leitura de um controle: (porta, dados
     return 1;
 }
 int fds_camera_de_fora(void) { return atual && lente; }      /* câmera do projeto filmando: nada entre ela e o campo */
+int fds_camera_atual(void) { return atual; }
+int fds_camera_quantas(void) { return ncam; }
+const char *fds_camera_nome(int n) { return n > 0 && n <= ncam ? cam[n - 1].titulo : "C\xC3\xA2mera original do jogo"; }
+const char *fds_camera_id(int n) { return n > 0 && n <= ncam ? cam[n - 1].id : ""; }
+void fds_camera_medidas(int *dist, int *altura, int *lente_) {      /* em metros, e a lente em % da normal */
+    const Camera *c = atual ? &cam[atual - 1] : NULL;
+    *dist = c ? (c->dist + 130) / 260 : 0; *altura = c ? (c->altura + 130) / 260 : 0; *lente_ = c ? c->zoom * 100 / NORMAL : 100;
+}
 int fds_camera_giro(void) { return atual ? gira * 32 : 0; }
 
 static int comando(const char *a, char *r, int cap) {

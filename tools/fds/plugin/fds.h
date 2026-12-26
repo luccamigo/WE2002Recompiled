@@ -113,7 +113,10 @@ typedef struct {
     void (*zera)(void);                 /* jogo reiniciado */
     int (*comando)(const char *arg, char *resp, int cap);      /* pedido do Studio; 0 = não é dele */
 } FdsModulo;
-extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens, fds_blocos, fds_rostos, fds_dribles, fds_cameras, fds_menus, fds_audio, fds_carreira, fds_estadios, fds_movimento, fds_clubes, fds_atributos, fds_efeitos, fds_frente, fds_comandos, fds_taticas, fds_nativo_mod;
+extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens, fds_blocos, fds_rostos, fds_dribles, fds_cameras, fds_menus, fds_audio, fds_carreira, fds_estadios, fds_movimento, fds_clubes, fds_atributos, fds_efeitos, fds_frente, fds_comandos, fds_taticas, fds_nativo_mod, fds_faixa;
+void fds_faixa_lista(uint32_t ot);     /* faixa.c: esconde as placas e o radar do jogo nesta lista de desenho */
+int fds_faixa_ativa(void);
+void fds_faixa_desenha(void);
 
 /* ---- animações (blocos.c) ---- 0 a 203 do jogo; 204 em diante, as novas do projeto */
 uint32_t fds_anim(int id);              /* lista de quadros, ou 0 se não existe */
@@ -129,11 +132,20 @@ void fds_piloto_pede(int *a, int *b, int *cpu);        /* os times e o controle 
 void fds_piloto_para(void);
 int fds_no_menu(void);                  /* no menu principal, com a lista aberta */
 uint32_t fds_quadro(void);               /* quadros desde que o jogo abriu */
+int fds_audio_volume(const char *grupo, int v);        /* audio.c: v < 0 só pergunta; -1 = grupo que não existe */
+int fds_camera_atual(void);              /* cameras.c: 0 = a do jogo */
+int fds_camera_quantas(void);
+const char *fds_camera_nome(int n);
+const char *fds_camera_id(int n);
+void fds_camera_medidas(int *dist, int *altura, int *lente);
 int fds_camera_giro(void);
 int fds_camera_de_fora(void);              /* cameras.c: quanto a vista está girada, em 1/256 de volta */
 int fds_dribla(CPUState *cpu, uint32_t ficha);   /* dribles.c: 1 = o passo deste jogador já foi feito */
 int fds_fifa(void);                     /* comandos.c: os botões do projeto são os novos */
 void fds_passe_carrega(uint32_t ficha, int controle);  /* X segurado: guarda o passe até soltar; mexe nos botões, quem chama devolve */
+int fds_passe_pct(uint32_t p);
+void fds_orienta(uint32_t p);
+int fds_passe_botao(int controle);      /* B_X ou B_TRI: o que está segurado, ou foi por último */
 int fds_passe_forca(int controle, int *ficha);  /* 0 a 100 enquanto carrega */
 int fds_comanda(CPUState *cpu, uint32_t ficha);  /* o mesmo de fds_dribla, para proteger, cercar e bote */
 int fds_comando_segura(uint32_t ficha); /* 1 = a bola está protegida e ele não a toma */

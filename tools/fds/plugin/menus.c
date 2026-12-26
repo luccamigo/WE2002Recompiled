@@ -60,8 +60,9 @@ static int minuto(void) {
     int m = t ? (int)((int64_t)(t - r32(RELOGIO)) * (et ? 15 : 45) / t) : 0;
     return m + (q == 0 ? 0 : q == 1 ? 45 : q == 2 ? 90 : 105);
 }
-static int ajuste(const char *n, size_t t, int *v) {            /* valor atual de um ajuste de gameplay */
+static int ajuste(const char *n, size_t t, int *v) {            /* valor atual de um ajuste de gameplay, ou "volume_<grupo>" */
     char r[1024], k[48]; const char *p;
+    if (t > 7 && t < 40 && !memcmp(n, "volume_", 7)) { snprintf(k, sizeof k, "%.*s", (int)t - 7, n + 7); return *v = fds_audio_volume(k, -1), *v >= 0; }
     if (t > 40 || !fds_gameplay.comando("gameplay", r, sizeof r)) return 0;
     snprintf(k, sizeof k, "\"%.*s\":", (int)t, n); p = strstr(r, k);
     return p ? (*v = atoi(p + strlen(k)), 1) : 0;
@@ -81,7 +82,10 @@ static int numero(const char *n, size_t t, int *v) {
     if (E("num_time_b")) return *v = r8(TIMES + 1), 1;
     if (E("em_carreira")) return *v = fds_carreira_competicao() >= 0, 1;
     if (E("nativo")) return *v = fds_nativo_nossa(), 1;
+    if (E("repeticao")) return *v = jogo && r8(FASE) == 6 && r8(SUBFASE) == 11, 1;
     if (E("em_partida")) return *v = jogo && r8(FASE) == 6, 1;
+    if (E("camera_atual")) return *v = fds_camera_atual(), 1;
+    if (E("camera_distancia") || E("camera_altura") || E("camera_lente")) { int m[3]; fds_camera_medidas(&m[0], &m[1], &m[2]); return *v = m[n[7] == 'd' ? 0 : n[7] == 'a' ? 1 : 2], 1; }
 #undef E
     if ((p = var_de(n, t, 0))) return *v = *p, 1;
     return *v = 0, 0;
@@ -146,6 +150,7 @@ static const char *monta(const char *s, char *o, int cap) {
             size_t t = (size_t)(f - s - 1); int v; char c[24]; const char *h = s + 1;
             if (t == 6 && !memcmp(h, "time_a", 6)) n += nome_time(r8(TIMES), o + n, cap - n);
             else if (t == 6 && !memcmp(h, "time_b", 6)) n += nome_time(r8(TIMES + 1), o + n, cap - n);
+            else if (t == 11 && !memcmp(h, "nome_camera", 11)) n += snprintf(o + n, (size_t)(cap - n), "%.*s", cap - n - 1, fds_camera_nome(fds_camera_atual()));
             else if ((t > 5 && !memcmp(h, "time:", 5)) || (t > 6 && (!memcmp(h, "sigla:", 6) || !memcmp(h, "forca:", 6)))) {   /* dados do time cujo número está na variável */
                 int k = *h == 't' ? 5 : 6; char d[64]; numero(h + k, t - (size_t)k, &v);
                 if (*h == 't') nome_time(v, d, sizeof d); else if (*h == 's') snprintf(d, sizeof d, "%s", fds_clube(v)->sigla); else snprintf(d, sizeof d, "%d", fds_clube(v)->forca);
@@ -210,6 +215,8 @@ static void le_item(Item *i, const FdsSec *s) {
 static int focavel(const Item *i) { return (i->tipo == BOTAO || i->tipo == OPCAO || i->tipo == LISTA || i->tipo == TABELA) && !i->parado && vale(i->se); }
 static Tela *acha_tela(const char *id) { for (int i = 0; i < ntela; i++) if (!strcmp(tela[i].id, id)) return &tela[i]; return NULL; }
 
+static int cameras_(const Item *i) { return i->dados && !strcmp(i->dados, "cameras"); }      /* lista com as câmeras do projeto; a primeira é a do jogo */
+static void prefere_carrega(const FdsSec *s);
 static int segurei, passou, refeito;
 static void solta_tudo(void) {
     for (int i = 0; i < ntela; i++) { for (int k = 0; k < tela[i].n; k++) free(tela[i].it[k].lin); free(tela[i].it); }
@@ -249,6 +256,7 @@ static void carrega(void) {
     }
     for (int k = 0; (s = fds_acha("variavel", k)); k++) { const char *n = fds_txt(s, "nome", ""); if (!var_de(n, strlen(n), 0)) { int *p = var_de(n, strlen(n), 1); if (p) *p = fds_num(s, "valor", 0); } }
     for (int k = 0; k < nv; k++) { Tela *t = acha_tela(volta[k]); if (t) { abre(t); t->ani = 1; } }
+    prefere_carrega(fds_acha("telas", 0));
     if (ntela) tela_liga();
 }
 
@@ -265,7 +273,7 @@ static void abre(Tela *t) {
     if (t->captura) { if (npilha == 16) return; pilha[npilha++] = t; }
     t->aberta = 1; t->ordem = ++ordem; t->desde = fds_quadro(); t->ani = 0;
     t->foco = t->foco0;
-    for (int i = 0; i < t->n; i++) t->it[i].aceso = 0;
+    for (int i = 0; i < t->n; i++) { t->it[i].aceso = 0; if (cameras_(&t->it[i])) t->it[i].sel = fds_camera_atual(); }
     if (t->foco < 0 || !focavel(&t->it[t->foco])) { t->foco = -1; for (int i = 0; i < t->n && t->foco < 0; i++) if (focavel(&t->it[i])) t->foco = i; }
     fds_evento("tela", "\"id\":\"%s\",\"aberta\":1", t->id);
     olha(t);
@@ -289,6 +297,68 @@ static int vista(const Tela *t) {       /* aparece? a de cima da pilha, e a que 
 /* ---- ações ---- "abrir opcoes ; som 0x504" */
 static int aperta_b = -1, aperta_n, segue;    /* segue: quadros que ainda tenta passar das telas do jogo entre os tempos e depois do fim */
 static void manda(const char *c) { char r[1024]; const FdsModulo *const m[] = { &fds_gameplay, &fds_dribles, &fds_cameras }; for (int i = 0; i < 3; i++) if (m[i]->comando(c, r, sizeof r)) return; }
+
+/* ---- o que a pessoa escolheu fica para a próxima vez ---- só com `lembra = 1` em [telas]; arquivo na pasta das carreiras
+ * Cada linha guarda também o valor que o projeto tinha: quando o projeto muda esse valor, o do projeto volta a mandar. */
+static struct { char t, n[42]; int v, base; } pref[96]; static int npref, lembra, lidas, aplicar, suja, cam_era; static uint32_t suja_q;
+static int prefere_base(char t, const char *n) {
+    const FdsSec *s; int v = 0;
+    if (t == 'c') return fds_num(fds_acha("cameras", 0), "inicial", 0);
+    if (t == 'a') { ajuste(n, strlen(n), &v); return v; }
+    for (int k = 0; (s = fds_acha("variavel", k)); k++) if (!strcmp(fds_txt(s, "nome", ""), n)) return fds_num(s, "valor", 0);
+    return 0;
+}
+static void prefere(char t, const char *n, int v) {         /* chamar antes de mudar o valor */
+    int k = 0;
+    if (!lembra) return;
+    while (k < npref && (pref[k].t != t || (t != 'c' && strcmp(pref[k].n, n)))) k++;
+    if (k == npref) { if (npref == 96) return; pref[k].t = t; pref[k].base = prefere_base(t, n); npref++; }
+    snprintf(pref[k].n, sizeof pref[k].n, "%s", n); pref[k].v = v; suja = 1; suja_q = fds_quadro();
+}
+static void muda_ajuste(const char *n, int v) {
+    char c[96]; prefere('a', n, v);
+    if (!strncmp(n, "volume_", 7)) { fds_audio_volume(n + 7, v < 0 ? 0 : v); return; }
+    snprintf(c, sizeof c, "set %.60s=%d", n, v); manda(c);
+}
+static void prefere_carrega(const FdsSec *s) {
+    lembra = fds_num(s, "lembra", 0); aplicar = lembra;
+    if (!lembra || lidas) return;
+    lidas = 1; npref = 0;
+    { uint32_t n; char *d = (char *)fds_guardado_le("preferencias.txt", &n), *p, *f, *l;
+      if (!d) return;
+      if ((p = realloc(d, n + 1))) { d = p; d[n] = 0; for (l = d; l && *l && npref < 96; l = f) { f = strchr(l, '\n'); if (f) *f++ = 0; if (sscanf(l, "%c %41s %d %d", &pref[npref].t, pref[npref].n, &pref[npref].v, &pref[npref].base) == 4 && strchr("avc", pref[npref].t)) npref++; } }
+      free(d); }
+}
+static void prefere_quadro(void) {
+    if (aplicar) {
+        aplicar = 0;
+        for (int k = 0; k < npref; k++) {
+            int usa = prefere_base(pref[k].t, pref[k].n) == pref[k].base;
+            if (usa && pref[k].t == 'c') { int c = -1; for (int i = 0; i <= fds_camera_quantas(); i++) if (!strcmp(pref[k].n, i ? fds_camera_id(i) : "-")) c = i; usa = c >= 0; if (usa && c != fds_camera_atual()) { char b[24]; snprintf(b, sizeof b, "camera %d", c); manda(b); } }
+            else if (usa && pref[k].t == 'v') { int *p = var_de(pref[k].n, strlen(pref[k].n), 0); usa = p != NULL; if (p) *p = pref[k].v; }
+            else if (usa) { char b[96]; if (!strncmp(pref[k].n, "volume_", 7)) fds_audio_volume(pref[k].n + 7, pref[k].v); else { snprintf(b, sizeof b, "set %.60s=%d", pref[k].n, pref[k].v); manda(b); } }
+            if (!usa) { pref[k--] = pref[--npref]; suja = 1; }
+        }
+        cam_era = fds_camera_atual();
+    }
+    if (!lembra) return;
+    if (cam_era != fds_camera_atual()) { cam_era = fds_camera_atual(); prefere('c', cam_era ? fds_camera_id(cam_era) : "-", 0); }
+    if (suja && fds_quadro() - suja_q > 30) {
+        static char b[96 * 70]; int n = 0; suja = 0;
+        for (int k = 0; k < npref; k++) n += snprintf(b + n, sizeof b - (size_t)n, "%c %s %d %d\n", pref[k].t, pref[k].n, pref[k].v, pref[k].base);
+        if (!fds_guardado_grava("preferencias.txt", b, (uint32_t)n)) fds_erro("as escolhas do menu nao foram guardadas");
+    }
+}
+static void esquece(void) {             /* volta ao que o projeto manda */
+    for (int k = 0; k < npref; k++) {
+        const int b = pref[k].base; char c[96];
+        if (pref[k].t == 'c') { snprintf(c, sizeof c, "camera %d", b); manda(c); cam_era = fds_camera_atual(); }
+        else if (pref[k].t == 'v') { int *p = var_de(pref[k].n, strlen(pref[k].n), 0); if (p) *p = b; }
+        else if (!strncmp(pref[k].n, "volume_", 7)) fds_audio_volume(pref[k].n + 7, b);
+        else { snprintf(c, sizeof c, "set %.60s=%d", pref[k].n, b); manda(c); }
+    }
+    npref = 0; suja = 1; suja_q = fds_quadro();
+}
 static void faz(const char *a, Tela *de) {
     char b[256];
     while (a && *a) {
@@ -303,7 +373,7 @@ static void faz(const char *a, Tela *de) {
         else if (!strcmp(b, "fechar")) fecha_pilha();
         else if (!strcmp(b, "esconder")) fecha(acha_tela(arg));
         else if (!strcmp(b, "pausa")) { passou = 1; fecha_pilha(); }
-        else if (!strcmp(b, "jogar")) { int t[3] = { -1, -1, 0 }, k = 0; for (char *c = arg; k < 3 && *arg && c; k++) { char *g = strchr(c, ','); if (g) *g++ = 0; t[k] = conta(c); c = g; } fecha_pilha(); fds_joga(t[0], t[1], t[2]); if (fds_nativo_menu()) fds_nativo_joga(t[0], t[1], t[2], 1); }
+        else if (!strcmp(b, "jogar")) { int t[3] = { -1, -1, 0 }, k = 0; for (char *c = arg; k < 3 && *arg && c; k++) { char *g = strchr(c, ','); if (g) *g++ = 0; t[k] = conta(c); c = g; } for (k = 0; k < 2; k++) { const char *const lado = k ? "fora" : "casa"; const int *p = var_de(lado, 4, 0); if (p) prefere('v', lado, *p); } fecha_pilha(); fds_joga(t[0], t[1], t[2]); if (fds_nativo_menu()) fds_nativo_joga(t[0], t[1], t[2], 1); }
         else if (!strcmp(b, "original")) { if (fds_nativo_original(conta(arg))) fecha_pilha(); }
         else if (!strcmp(b, "entrar")) { fecha_pilha(); fds_nativo_entra(); }
         else if (!strcmp(b, "sair")) { if (fds_nativo_nossa()) { fecha_pilha(); fds_nativo_sai(); } }
@@ -317,7 +387,8 @@ static void faz(const char *a, Tela *de) {
         else if (!strcmp(b, "elencos")) { char *v = strchr(arg, ','); if (v) *v++ = 0; fds_frente_elenco(conta(arg), v ? conta(v) : -1); }
         else if (!strcmp(b, "seguir")) fds_segue();
         else if (!strcmp(b, "camera")) { char c[32]; snprintf(c, sizeof c, "camera %d", conta(arg)); manda(c); }
-        else if (!strcmp(b, "ajuste")) { char *ig = strchr(arg, '='), c[80]; if (ig) { *ig = 0; snprintf(c, sizeof c, "set %.40s=%d", arg, conta(ig + 1)); manda(c); } }
+        else if (!strcmp(b, "ajuste")) { char *ig = strchr(arg, '='), c[48]; if (ig) { *ig = 0; snprintf(c, sizeof c, "%.40s", arg); muda_ajuste(c, conta(ig + 1)); } }
+        else if (!strcmp(b, "padrao")) esquece();
         else if (!strcmp(b, "variavel")) { char *ig = strchr(arg, '='); if (ig) { size_t t = (size_t)(ig - arg); int *p; while (t && arg[t - 1] == ' ') t--; int v = conta(ig + 1); if ((p = var_de(arg, t, 1))) *p = v; } }
         else if (!strcmp(b, "se")) { if (!vale(arg)) return; }
         else if (!strcmp(b, "evento")) { char c[64]; int k = 0; for (; arg[k] && k < 60; k++) c[k] = arg[k] == '"' || arg[k] == '\\' ? '\'' : arg[k]; c[k] = 0; fds_evento("menu", "\"nome\":\"%s\"", c); }
@@ -326,14 +397,14 @@ static void faz(const char *a, Tela *de) {
 }
 
 /* ---- dados das listas ---- */
-static int linhas(const Item *i) { if (i->dados && fds_partida()) return !strcmp(i->dados, "elenco_a") || !strcmp(i->dados, "elenco_b") ? 23 : 0; return i->nlin; }
+static int linhas(const Item *i) { if (cameras_(i)) return fds_camera_quantas() + 1; if (i->dados && fds_partida()) return !strcmp(i->dados, "elenco_a") || !strcmp(i->dados, "elenco_b") ? 23 : 0; return i->nlin; }
 static const char *celula(const Item *i, int l, int c, char *o, int cap) {
     const char *s; o[0] = 0;
     if (i->dados && fds_partida()) {    /* número, nome, situação */
         int lado = i->dados[7] == 'b', vaga = l, t = r8(TIMES + (uint32_t)lado);
         if (c == 0) snprintf(o, (size_t)cap, "%d", r8(0x80064970u + (uint32_t)(lado * 23 + vaga)) + 1);
         else if (c == 1) texto_jogo(0x80055FF8u + (uint32_t)(t * 23 + vaga) * 10u, o, cap, 10);
-        else if (c == 2) for (int k = 1; k < 23; k++) { uint32_t p = fds_jog(k); if (r8(p + J_LADO) == lado && r8(p + J_VAGA) == vaga) { int m = r32(0x800625E8u + (uint32_t)(lado * 23 + vaga) * 4u); snprintf(o, (size_t)cap, "%d%%", m > 0 ? (int)((int64_t)r32(p + J_FOLEGO) * 100 / m) : 0); break; } }
+        else if (c == 2) for (int k = 1; k < 23; k++) { uint32_t p = fds_jog(k); if (r8(p + J_TIME) == lado && r8(p + J_VAGA) == vaga) { int m = r32(0x800625E8u + (uint32_t)(lado * 23 + vaga) * 4u); snprintf(o, (size_t)cap, "%d%%", m > 0 ? (int)((int64_t)r32(p + J_FOLEGO) * 100 / m) : 0); break; } }
         return o;
     }
     if (l < 0 || l >= i->nlin) return o;
@@ -387,14 +458,15 @@ static int vizinho(const Tela *t, int d) {                      /* 0 cima, 1 dir
     return melhor >= 0 ? melhor : volta_;
 }
 static void muda_opcao(Item *i, int d, Tela *t) {
-    int v = valor_item(i), n = i->nlin; char c[96];
+    int v = valor_item(i), n = i->nlin;
     if (n) { v = (v - i->min + d + n) % n + i->min; } else { v += d * (i->passo ? i->passo : 1); if (v < i->min) v = i->min; if (v > i->max) v = i->max; }
     if (!i->valor) return;
-    if (!strncmp(i->valor, "ajuste:", 7)) { snprintf(c, sizeof c, "set %.60s=%d", i->valor + 7, v); manda(c); }
-    else { int *p = var_de(i->valor, strlen(i->valor), 1); if (p) *p = v; }
+    if (!strncmp(i->valor, "ajuste:", 7)) muda_ajuste(i->valor + 7, v);
+    else { prefere('v', i->valor, v); int *p = var_de(i->valor, strlen(i->valor), 1); if (p) *p = v; }
     som(som_anda); faz(i->muda, t);
     if (n && v - i->min < n) faz(i->lin[v - i->min].acao, t);
 }
+static void escolheu(Item *i, Tela *t) { int *p = var_de("linha", 5, 1); if (p) *p = i->sel; faz(i->muda, t); }        /* a linha marcada de uma lista vai para a variável "linha" */
 static void responde(void) {
     Tela *t = npilha ? pilha[npilha - 1] : NULL; uint32_t b = apertou, s = segura; int d = -1; Item *i;
     apertou = 0;
@@ -418,8 +490,8 @@ static void responde(void) {
     if (i->tipo == OPCAO && d & 1) { muda_opcao(i, d == 1 ? 1 : -1, t); return; }
     if ((i->tipo == LISTA || i->tipo == TABELA) && !(d & 1)) {
         int n = linhas(i), k = i->sel + (d ? 1 : -1);
-        if (k >= 0 && k < n) { i->sel = k; som(som_anda); return; }
-        if (n > 1 && vizinho(t, d) < 0) { i->sel = k < 0 ? n - 1 : 0; som(som_anda); return; }
+        if (k >= 0 && k < n) { i->sel = k; som(som_anda); escolheu(i, t); return; }
+        if (n > 1 && vizinho(t, d) < 0) { i->sel = k < 0 ? n - 1 : 0; som(som_anda); escolheu(i, t); return; }
     }
     { int k = vizinho(t, d); if (k >= 0 && k != t->foco) { t->foco = k; som(som_anda); olha(t); } }
 }
@@ -501,7 +573,7 @@ static void desenha_item(Item *i, int foco) {
             float y = y0 + ((float)l - i->rola) * i->alt; int s = l == i->sel; Cor k = s ? mistura(i->cor, i->fcor, i->aceso) : i->cor;
             if (l & 1 && i->listra) tela_ret(i->x, y, i->w, i->alt, i->listra, i->listra, 0, 0, 0);
             if (s && i->aceso > 0) { Cor q = mistura(i->ffundo & ~255u, i->ffundo, i->aceso), r = mistura(i->ffundo2 & ~255u, i->ffundo2, i->aceso); tela_ret(i->x, y, i->w, i->alt, q, r, i->raio, 0, 0); }
-            if (i->tipo == LISTA) linha_txt(i, monta(i->lin[l].texto, b, sizeof b), i->x + 16, y + dy, i->w - 32, i->alinha, k);
+            if (i->tipo == LISTA) linha_txt(i, cameras_(i) ? fds_camera_nome(l) : monta(i->lin[l].texto, b, sizeof b), i->x + 16, y + dy, i->w - 32, i->alinha, k);
             else { float x = i->x + 12; for (int m = 0; m < i->ncol; m++) { linha_txt(i, celula(i, l, m, b, sizeof b), x, y + dy, i->col[m].larg - 12, i->col[m].alinha, k); x += i->col[m].larg; } }
         }
         tela_solta();
@@ -512,16 +584,17 @@ static void desenha_item(Item *i, int foco) {
 }
 static void desenha(void) {
     static int vazia = 1; int alguma = 0, conv, av; Tela *t;
-    const int capa = fds_nativo_cobre(); int forca[4], de[4], algum_f = 0;
+    const int capa = fds_nativo_cobre(); int forca[4], de[4], algum_f = 0; const int faixa = fds_faixa_ativa();
     if (fds_carreira_ocupa() || fds_frente_ocupa()) { vazia = 0; return; }
     conv = !npilha && fds_carreira_convida(); av = fds_tatica_aviso() && fds_partida();
     for (int i = 0; i < ntela; i++) { float alvo = (float)vista(&tela[i]), p = tela[i].dur > 0 && tela[i].trans ? 1000.f / 60 / (float)tela[i].dur : 1; t = &tela[i];
         t->ani = t->ani < alvo ? (t->ani + p > 1 ? 1 : t->ani + p) : t->ani > alvo ? (t->ani - p < 0 ? 0 : t->ani - p) : t->ani; alguma |= t->ani > 0; }
-    for (int c = 0; c < 4; c++) algum_f |= forca[c] = fds_partida() ? fds_passe_forca(c, &de[c]) : 0;
+    for (int c = 0; c < 4; c++) algum_f |= forca[c] = fds_partida() && !faixa ? fds_passe_forca(c, &de[c]) : 0;
+    algum_f |= faixa;
     if (!alguma && !conv && !capa && !av && !algum_f && vazia) return;
     if (vazia) tela_liga();
     vazia = !alguma && !conv && !capa && !av && !algum_f;
-    tela_comeca(); if (av) fds_frente_aviso();
+    tela_comeca(); if (faixa) fds_faixa_desenha(); if (av) fds_frente_aviso();
     for (int c = 0; c < 4; c++) if (forca[c] > 0) {     /* força do passe: barra em cima do nome de quem está com a bola */
         float x = de[c] < 12 ? 78.f : 936.f; tela_ret(x, 600, 252, 12, 0x15181CE0u, 0x15181CE0u, 6, 0, 0);
         tela_ret(x + 2, 602, 8 + 240 * forca[c] / 100.f, 8, 0xFFFFFFFFu, 0xFFFFFFFFu, 4, 0, 0);
@@ -593,6 +666,7 @@ static void quadro(void) {
     }
     if (m && npilha) w16(0x80075914u, 0);   /* o jogo conta 90 s sem botão e vai para a demonstração, e não vê os botões das nossas telas */
     guarda_times();
+    prefere_quadro();
     responde();
     /* a partida para enquanto a tela de cima pedir: o jogo fica no estado de pausa dele, sem o menu de pausa */
     for (int i = 0; i < npilha; i++) trava_ |= pilha[i]->pausa;
@@ -629,7 +703,7 @@ static void apaga_ot(uint32_t a, int n) {
     else for (int i = 0; i < n; i++) w32(0x80000000u | ((a + 4 * i) & 0x1FFFFC), 0);
 }
 static int lista_desenho(CPUState *cpu) {   /* GsDrawOt */
-    int some = 0, achou = 0; uint32_t ot;
+    int some = 0, achou = 0; uint32_t ot; fds_faixa_lista(r32(cpu->gpr[4] + 16));
     for (int i = 0; i < ntela; i++) some |= tela[i].semplacar && (tela[i].aberta || tela[i].ani > 0);
     if (!some || !fds_partida() || r8(FASE) != 6) return 0;
     ot = r32(cpu->gpr[4] + 16);

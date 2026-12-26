@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { MTRA = 128, MRIT = 255, MEST = 64, MMOM = 128, MANI = 24, PARTES = 12, QUADRO96 = 96, ATORES = 24 };
+enum { MTRA = 256, MRIT = 255, MEST = 64, MMOM = 128, MANI = 24, PARTES = 12, QUADRO96 = 96, ATORES = 24 };
 typedef struct { float q[4], t[3]; } Peca;
 typedef struct { int de, para, n; } Transicao;
 typedef struct { const char *nome; int ani[MANI], na, usa, livre, time, vaga, quem, bola, placar, fol0, fol1, vel0, vel1, min0, min1, chance, quadro; uint32_t vezes; } Estado;
@@ -92,6 +92,32 @@ static int quadros_de(int de, int para) {   /* a regra mais específica vence */
     return n;
 }
 
+/* ---- quem some ---- ensaio: desenha um por vez e anota os triângulos de cada um, onde ele cai na tela e o uso da memória de desenho */
+static int olha; static struct { uint32_t quadro; int16_t i, tri, x, y; uint8_t m1, m338, lod, c344; int16_t gx, gy; int gz; uint8_t sub; } some[64]; static uint32_t nsome, usa_max, npinta; static int tri_de[ATORES];
+static void pinta(CPUState *cpu) {
+    uint8_t era1[ATORES]; float e[3], d[3], h, n; uint32_t p0 = (uint32_t)r32(0x8007578Cu), u;
+    if (!olha) { func_override_call_original(cpu); return; }
+    npinta++;
+    for (int k = 0; k < 3; k++) { e[k] = (float)r32(0x1F800000u + 4u * (uint32_t)k); d[k] = (float)r32(0x1F80000Cu + 4u * (uint32_t)k) - e[k]; }
+    h = sqrtf(d[0] * d[0] + d[2] * d[2]); n = sqrtf(h * h + d[1] * d[1]);
+    for (int i = 0; i < ATORES; i++) { era1[i] = r8(fds_jog(i) + 1); w8(fds_jog(i) + 1, 0); }
+    for (int i = 0; i < ATORES; i++) {
+        uint32_t p = fds_jog(i), a = (uint32_t)r32(0x8007578Cu); float v[3], fz, rx, z, y, L = (float)r32(0x800757F4u); int sx, sy, t;
+        w8(p + 1, era1[i]); if (era1[i]) func_override_call_original(cpu); w8(p + 1, 0);
+        t = tri_de[i] = (int)((uint32_t)r32(0x8007578Cu) - a) / 40;
+        v[0] = (float)(int16_t)r16(p + 2) - e[0]; v[1] = (float)(int16_t)r16(p + 4) - 240 - e[1]; v[2] = (float)(int16_t)r16(p + 6) - e[2];
+        fz = (v[0] * d[0] + v[2] * d[2]) / h; rx = (v[0] * d[2] - v[2] * d[0]) / h; z = (fz * h + v[1] * d[1]) / n; y = (v[1] * h - fz * d[1]) / n;
+        if (z < 200) continue;
+        sx = (int)(L * rx / z); sy = (int)(L * y / z);
+        if (i && (i < 23 || era1[i]) && t < 25 && sx > -210 && sx < 210 && sy > -115 && sy < 115) {
+            some[nsome % 64].quadro = npinta; some[nsome % 64].i = (int16_t)i; some[nsome % 64].tri = (int16_t)t; some[nsome % 64].x = (int16_t)sx; some[nsome % 64].y = (int16_t)sy;
+            some[nsome % 64].m1 = era1[i]; some[nsome % 64].m338 = r8(p + 0x338); some[nsome % 64].lod = r8(p + 0x357); some[nsome % 64].c344 = r8(p + 0x344); some[nsome % 64].gx = (int16_t)r16(p + 0x14); some[nsome % 64].gy = (int16_t)r16(p + 0x16); some[nsome % 64].gz = r32(p + 0x19C); some[nsome % 64].sub = r8(SUBFASE); nsome++;
+        }
+    }
+    for (int i = 0; i < ATORES; i++) w8(fds_jog(i) + 1, era1[i]);
+    u = (uint32_t)r32(0x8007578Cu) - p0; if (u > usa_max) usa_max = u;
+}
+
 /* ---- desenho dos jogadores ---- a rotina lê a pose pelo ponteiro da ficha: ele muda só enquanto ela roda */
 static int desenha(CPUState *cpu) {
     uint32_t era[ATORES] = { 0 }; int anda = !r8(PARADA); static uint32_t passada; int suave = padrao || ntra;
@@ -133,15 +159,26 @@ static int desenha(CPUState *cpu) {
         if (troca) w8(p + 0x374, 0);
         if (pose != (uint32_t)r32(p + 0x1C)) { era[i] = (uint32_t)r32(p + 0x1C); w32(p + 0x1C, pose); w8(p + 0x374, 0); if (r8(p + 0x344) == 2) w8(p + 0x344, 0); }
     }
-    func_override_call_original(cpu);
+    pinta(cpu);
     for (int i = 1; i < ATORES; i++) if (era[i]) w32(fds_jog(i) + 0x1C, era[i]);
     return 1;
 }
 /* De longe o jogo pula os triângulos menores que 2 pontos (deixa 1 a cada N): some a cabeça. De câmera do projeto, desenha todos. */
+/* Os triângulos dos jogadores vão para uma área só deles: na do jogo, que divide com campo e estádio, não cabia todo mundo de
+   câmera aberta, e larga.c voltava por 2 segundos ao corte da tela 4:3 (jogadores inteiros sumiam). */
+#define PACOTE 0x8007578Cu
+#define AREA 0x48000u                   /* 23 jogadores de perto, com folga; três quadros em rodízio */
+static uint32_t area, area_max;
 static int atores(CPUState *cpu) {
-    uint8_t n = r8(0x800649C4u);
-    if (!n || !fds_camera_de_fora()) return desenha(cpu);
-    w8(0x800649C4u, 0); if (!desenha(cpu)) func_override_call_original(cpu); w8(0x800649C4u, n); return 1;
+    static uint32_t vez; uint8_t n = r8(0x800649C4u); uint32_t era = (uint32_t)r32(PACOTE), usa; int fora_ = fds_camera_de_fora();
+    if (!fds_ligado || !(fora_ || fds_fifa())) return desenha(cpu);
+    if (!area) area = psx_mod_alloc_gpu_dma_memory(3 * AREA, 256);
+    if (area) w32(PACOTE, area + vez++ % 3 * AREA);
+    if (fora_) w8(0x800649C4u, 0);
+    if (!desenha(cpu)) func_override_call_original(cpu);
+    if (fora_) w8(0x800649C4u, n);
+    if (area) { usa = ((uint32_t)r32(PACOTE) - area) % AREA; if (usa > area_max) area_max = usa; w32(PACOTE, era); }
+    return 1;
 }
 PSX_MOD_CONSTRUCTOR(registra_fds_movimento) { FDS_TROCA("atores", 0x800115E0u, atores, 0x27BDFF00u, 0x3C188007u, 0x271854E0u, 0x271807D4u); }
 
@@ -214,7 +251,7 @@ static void carrega(void) {
         if (mom[nmom].ani >= 0 && *mom[nmom].acao) nmom++;
     }
 }
-static void zera(void) { rascunho = 0; memset(ator, 0, sizeof ator); }
+static void zera(void) { rascunho = area = 0; memset(ator, 0, sizeof ator); }
 
 static int comando(const char *a, char *r, int cap) {
     int n;
@@ -223,6 +260,14 @@ static int comando(const char *a, char *r, int cap) {
         for (int i = atoi(a + 10); i < 256 && n < cap - 80; i++) if (uso[i].vezes) n += snprintf(r + n, cap - n, "%s[%d,%d,%u,%u,%d,%u,%d,%d,%d,%d,%d]", n > 1 ? "," : "", i, fds_anim_quadros(i), (unsigned)uso[i].vezes, (unsigned)uso[i].toques,
             uso[i].q0, (unsigned)(uso[i].toques ? uso[i].soma / uso[i].toques : 0), uso[i].q1, uso[i].acao[0], uso[i].acao[1], uso[i].acao[2], uso[i].acao[3]);
         return n + snprintf(r + n, cap - n, "]");
+    }
+    if (!strncmp(a, "quem_some", 9)) {          /* "quem_some 1|0" liga ou desliga; sem número, o que foi visto */
+        if (a[9] == ' ') { olha = atoi(a + 10); nsome = usa_max = npinta = 0; }
+        n = snprintf(r, cap, "{\"quadros\":%u,\"total\":%u,\"usa\":%u,\"tri\":[", (unsigned)npinta, (unsigned)nsome, (unsigned)usa_max);
+        for (int i = 0; i < ATORES; i++) n += snprintf(r + n, cap - n, "%s%d", i ? "," : "", tri_de[i]);
+        n += snprintf(r + n, cap - n, "],\"some\":[");
+        for (uint32_t i = nsome > 64 ? nsome - 64 : 0, i0 = i; i < nsome && n < cap - 80; i++) n += snprintf(r + n, cap - n, "%s[%u,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d]", i > i0 ? "," : "", (unsigned)some[i % 64].quadro, some[i % 64].i, some[i % 64].tri, some[i % 64].x, some[i % 64].y, some[i % 64].m1, some[i % 64].m338, some[i % 64].lod, some[i % 64].c344, some[i % 64].gx, some[i % 64].gy, some[i % 64].gz, some[i % 64].sub);
+        return n + snprintf(r + n, cap - n, "]}");
     }
     if (strncmp(a, "movimento", 9) || (a[9] && a[9] != ' ')) return 0;      /* "movimento N": estados a partir do N */
     n = snprintf(r, cap, "{\"transicao\":%d,\"regras\":%d,\"misturas\":%u,\"ritmos\":%d,\"estados\":[", padrao, ntra, (unsigned)misturas, nrit);

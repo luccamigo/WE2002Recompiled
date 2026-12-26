@@ -128,7 +128,7 @@ static void solta_fita(void) {                                          /* cheia
 }
 
 /* ---- pedidos do jogo ---- */
-static int gef = 100;                                                   /* volume do efeito que está sendo pedido */
+static int ult;                                                         /* último efeito pedido */
 #define NDIA 32
 static struct { uint16_t id; uint32_t q; uint8_t faz; } dia[NDIA]; static uint32_t ndia;
 
@@ -167,18 +167,47 @@ static int pede(CPUState *cpu) {
         if (id == 0x515) fds_evento("trave", NULL);
         if (id == 0x51C) fds_evento("quase", NULL);
         if (faz == 1 || faz == 2) return 1;
-        if (id < 0x800) {
-            gef = fds_pct(vol[grupo_de(id)], t && !t->n ? t->vol : 100);
-            if (gef != 100) { func_override_call_original(cpu); gef = 100; return 1; }
-        }
+        if (id < 0x800) ult = id;
     }
     return 0;
 }
 static int limita(int v, int m) { return v < 0 ? 0 : v > m ? m : v; }
+/* Uma voz do banco pode ficar presa num laço (o murmúrio da torcida toca o jogo inteiro) e o jogo só escolhe o volume ao ligar.
+   Por isso cada voz guarda o grupo e o volume cheio dela, e muda junto quando o volume do grupo muda. */
+#define EFEITO_TAB 0x80055E3Cu                                          /* 8 bytes por pedido desde 0x500: programa, nota, esquerda, direita... */
+#define VOZ_SPU    0x80075358u                                          /* cópia dos registradores do SPU, 16 bytes por voz */
+#define VOZ_SUJA   0x80063040u
+static struct { uint8_t viva, g; int16_t p; uint16_t e, d, we, wd; } voz_de[24];
+static int voz_g = -1, voz_p = 100;                                     /* grupo e volume da troca do pedido que está ligando vozes */
+static void ajusta_voz(int v, int liga) {
+    int n = fds_pct(vol[voz_de[v].g], voz_de[v].p); uint32_t a = VOZ_SPU + 16u * (uint32_t)v;
+    if (!liga && (r16(a) != voz_de[v].we || r16(a + 2) != voz_de[v].wd)) { voz_de[v].viva = 0; return; } /* outro som ocupou a voz */
+    int e = limita(voz_de[v].e * n / 100, 0x3FFF), d = limita(voz_de[v].d * n / 100, 0x3FFF);
+    if (e == voz_de[v].we && d == voz_de[v].wd) return;
+    voz_de[v].we = (uint16_t)e; voz_de[v].wd = (uint16_t)d; w16(a, e); w16(a + 2, d); w8(VOZ_SUJA + (uint32_t)v, r8(VOZ_SUJA + (uint32_t)v) | 3);
+}
+static void ajusta_vozes(void) { for (int v = 0; v < 24; v++) if (voz_de[v].viva) ajusta_voz(v, 0); }
 static int voz(CPUState *cpu) {                                         /* liga uma voz do banco: (programa, nota, esquerda, direita) */
-    if (gef == 100) return 0;
-    cpu->gpr[6] = (uint32_t)limita((int)cpu->gpr[6] * gef / 100, 127); cpu->gpr[7] = (uint32_t)limita((int)cpu->gpr[7] * gef / 100, 127);
+    int id = ult, a = (int)(cpu->gpr[4] & 0xFFFF), b = (int)(cpu->gpr[5] & 0xFFFF); Troca *t;
+    if (!fds_ligado) return 0;
+#define E_ESTE(i) (r16(EFEITO_TAB + 8u * (uint32_t)((i) - 0x500)) == a && r16(EFEITO_TAB + 8u * (uint32_t)((i) - 0x500) + 2) == b)
+    if (id < 0x500 || id > 0x526 || !E_ESTE(id)) for (id = 0x500; id < 0x526 && !E_ESTE(id); id++) {}   /* ao voltar da pausa o jogo religa sem pedir */
+    t = regra(id); voz_p = t && !t->n ? t->vol : 100;
+    if (!fds_fifa() && fds_pct(vol[grupo_de(id)], voz_p) == 100) return 0;   /* sem o menu de som e com tudo cheio, o caminho é o do jogo */
+    voz_g = grupo_de(id);
     func_override_call_original(cpu);
+    voz_g = -1;
+    return 1;
+}
+static int voz_liga(CPUState *cpu) {                                    /* a biblioteca acabou de escolher a voz e o volume */
+    int v; uint32_t a;
+    if (!fds_ligado || (voz_g < 0 && !fds_fifa())) return 0;
+    func_override_call_original(cpu);
+    v = r16(0x800752F8u); if (v > 23) return 1;
+    a = VOZ_SPU + 16u * (uint32_t)v; voz_de[v].viva = voz_g >= 0;
+    if (voz_g < 0) return 1;                                            /* sequência: o volume é o da música */
+    voz_de[v].g = (uint8_t)voz_g; voz_de[v].p = (int16_t)voz_p; voz_de[v].e = voz_de[v].we = (uint16_t)r16(a); voz_de[v].d = voz_de[v].wd = (uint16_t)r16(a + 2);
+    ajusta_voz(v, 1);
     return 1;
 }
 static int faixa_cd(CPUState *cpu) {                                    /* volume da música: (entrada, esquerda, direita) */
@@ -212,7 +241,7 @@ void fds_audio_ouve(const char *tipo, const char *campos) {
     if (!nqua || (!strcmp(tipo, "tela") && campo(campos, "aberta") == 0)) return;
     if (!strcmp(tipo, "falta") && campo(campos, "cartao") > 0) fds_audio_ouve("cartao", campos);
     jog = campo(campos, "jogador"); lado = campo(campos, "lado");
-    if (jog > 0 && jog < 23 && fds_partida()) { uint32_t p = fds_jog(jog); lado = r8(p + J_LADO); cam_ = r8(p + J_VAGA); }
+    if (jog > 0 && jog < 23 && fds_partida()) { uint32_t p = fds_jog(jog); lado = r8(p + J_TIME); cam_ = r8(p + J_VAGA); }
     if (lado >= 0 && lado < 2) time = r8(TIMES + lado);
     for (int i = 0; i < nqua; i++) {
         Quando *q = &qua[i];
@@ -235,7 +264,7 @@ static void animacoes(void) {                                           /* som n
         for (int i = 0; i < nqua; i++) {
             Quando *q = &qua[i];
             if (q->anim != a || f < q->quadro || (a == a0 && f0 >= q->quadro && f >= f0) || (a != a0 && f > q->quadro + 4)) continue;
-            if (q->lado >= 0 && q->lado != r8(p + J_LADO)) continue;
+            if (q->lado >= 0 && q->lado != r8(p + J_TIME)) continue;
             dispara(q);
         }
     }
@@ -314,6 +343,7 @@ static void carrega(void) {
         t->vol = prende(fds_num(s, "volume", 100), 0, 200); t->n = lista_sons(s, t->som); t->grupo = grupo_de(t->de); t->ultimo = -1;
         if (t->faz >= 2 && !t->n) t->faz = 0;
     }
+    ajusta_vozes();
     for (nfai = 0; nfai < MFAI && (s = fds_acha("musica", nfai)); nfai++) {
         Faixa *f = &fai[nfai]; memset(f, 0, sizeof *f); f->id = fds_num(s, "id", 0); f->n = lista_sons(s, f->som); f->vez = -1;
         f->sorteia = !strcmp(fds_txt(s, "ordem", "fila"), "sorteio"); f->repete = fds_num(s, "repete", 1);
@@ -362,6 +392,14 @@ static void quadro(void) {
 }
 static void zera(void) { memset(can, 0, sizeof can); fmus = -1; ndia = 0; for (int i = 0; i < ncam; i++) cam[i].canal = -1; }
 
+/* volume de um grupo pelo nome; v < 0 só pergunta. -1 = não existe */
+int fds_audio_volume(const char *grupo, int v) {
+    for (int i = 0; i < NG; i++) if (!strcmp(grupo, nome_grupo[i])) {
+        if (v >= 0 && vol[i] != prende(v, 0, 200)) { vol[i] = prende(v, 0, 200); if (i == TORCIDA || i == NARRACAO) refaz = 1; ajusta_vozes(); }
+        return vol[i];
+    }
+    return -1;
+}
 static int comando(const char *a, char *r, int cap) {
     int n, v = 0;
     if (!strcmp(a, "audio")) {
@@ -394,6 +432,7 @@ PSX_MOD_CONSTRUCTOR(registra_fds_audio) {
     psx_mod_register_pcm_plugin(FDS, soma);
     FDS_TROCA("som", 0x80037000u, pede, 0x27BDFFE8u, 0x9383018Cu, 0x24020002u, 0x14620016u);
     FDS_TROCA("voz", 0x80048334u, voz, 0x27BDFFE0u, 0x00801021u, 0x00A01821u, 0x00034202u);
+    FDS_TROCA("voz_liga", 0x8004AF54u, voz_liga, 0x3C028006u, 0x8C425C80u, 0x3C088007u, 0x250852F8u);
     FDS_TROCA("musica", 0x80048094u, faixa_cd, 0x27BDFFC0u, 0xAFBF0038u, 0x00A03821u, 0x00804821u);
     FDS_TROCA("voz_cd", 0x8004ED64u, atributo, 0x27BDFFC8u, 0xAFB00018u, 0x00808021u, 0xAFB40028u);
 }

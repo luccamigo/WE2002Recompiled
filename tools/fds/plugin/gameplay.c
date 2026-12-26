@@ -75,7 +75,7 @@ static void taticas(void) {
     }
 }
 
-static int time_cpu(uint32_t p) { return r8(0x800758E9u + (r8(p + J_LADO) & 1)) == 0xFF; }
+static int time_cpu(uint32_t p) { return r8(0x800758E9u + (r8(p + J_TIME) & 1)) == 0xFF; }
 static int goleiro(uint32_t p) { int id = r8(p + J_ID); return id == 1 || id == 12; }
 static int com_bola(uint32_t p) { int d = r8(DONO); return d && d == r8(p + J_ID); }
 
@@ -201,6 +201,7 @@ static int passo(CPUState *cpu) {       /* um passo de um jogador: aqui dentro e
     antes = r32(p + J_FOLEGO); pos[0] = (int16_t)r16(p + J_X); pos[1] = (int16_t)r16(p + J_Z);
     func_override_call_original(cpu);
     if (notas) fds_nota_volta(&e);
+    fds_orienta(p);
     entorta(cpu);
     gasto = antes - r32(p + J_FOLEGO);
     if (gasto > 0 && gasto < 100) {
@@ -254,12 +255,13 @@ static int bate(CPUState *cpu) {        /* (quem, direção, força, altura) */
     if (q == JOG || id > 22 || fds_efeito_interno()) return 0;
     if (tipo == TOQUE) {
         if (acao == 1 || acao == 2) nf = fds_pct(f, pct_corrida(q));    /* quem conduz mais rápido empurra mais longe */
+        if (acao == 0x0B && r8(q + J_PASSO) == 9 && nf < 64 && fds_fifa() && r8(q + J_CTRL) < 4) nf = 64;       /* domínio orientado: a bola vai à frente */
         nf = fds_pct(nf, pct_nota(q)); fds_efeito_conduz(q, acao, &nd, &nf);
     } else {
         int passe = tipo == PASSA, pct = passe ? v[PASSE] : v[CHUTE];
         if (time_cpu(q)) { if (!passe) pct = fds_pct(pct, v[CPU_CHUTE]); erro += v[CPU_ERRO]; }
         if (!passe && acao != 9 && acao != 0x0A && acao != 0x41 && fds_nota(q, N_POTENCIA)) pct = pct * (1000 + (fds_nota(q, N_POTENCIA) - 70) * 6) / 1000;
-        nf = fds_pct(f, pct); nh = fds_pct(h, passe ? v[ALT_PASSE] : v[ALT_CHUTE]);
+        nf = fds_pct(f, passe ? pct * fds_passe_pct(q) / 100 : pct); nh = fds_pct(h, passe ? v[ALT_PASSE] : v[ALT_CHUTE]);
         if (nf > 0x7F0) nf = 0x7F0;
         if (!passe && cava[id]) nd = cavadinha(q, dir, &nf, &nh);
         else if (!passe && coloca[id]) nd = chute_colocado(q, dir, &nf, &nh);

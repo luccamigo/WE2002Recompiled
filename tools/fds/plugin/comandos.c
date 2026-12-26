@@ -156,26 +156,49 @@ static int bote(CPUState *cpu, int id, uint32_t p) {
     return 1;
 }
 
-/* ---- força do passe ---- toque no X: o companheiro mais perto daquele lado, como no jogo; segurando, um mais longe.
+/* ---- força do passe ---- toque no X ou no triângulo (em profundidade): o companheiro mais perto daquele lado, como no jogo; segurando, um mais longe.
  * Com a bola no pé o passe sai quando o botão solta (ou enche); de primeira, vale o quanto ele já estava apertado. */
 enum { TOQUE = 5, CHEIO = 20 };         /* passos de jogo: 1/6 e 2/3 de segundo */
-static struct { int n, id, l1, apertado, solto; } passe[4];
+static struct { int n, id, l1, bt, apertado, solto, mudo; } passe[4];
+/* ---- mudar de direção correndo ---- com a bola e o botão de correr, o jogo só vira 22 graus por toque, a cada 2/3 de segundo.
+ * Aqui, quem pede uma curva fechada segura a bola perto e toca de lado, como sem correr; alinhado, volta a disparar. */
+static int curvas, sem_curva;
+static void curva(uint32_t p, int c) {
+    int id = r8(p + J_ID), a = r8(p + J_ACAO), q, v; uint32_t h = 0x8007583Cu + 8u * (uint32_t)c;
+    if (sem_curva || !rolando() || r8(DONO) != id || (a != 1 && a != 3) || r8(p + 0x334) || (int16_t)r16(JOG + J_Y) < -0x60 || (q = quer(c)) < 0 || abs(dif(q, r8(p + J_FRENTE))) < 20) return;
+    w16(h, segura(c) & ~B_R2); w16(h + 4, aperta(c) & ~B_R2);
+    if (r8(0x8007B840u) == id) { if (a == 3) { w8(p + J_ACAO, 1); w8(p + J_PASSO, 2); curvas++; } return; }
+    v = r32(JOG + J_VEL); if (v > r32(p + J_VEL) * 128) w32(JOG + J_VEL, (int)(v * (.9 - .15 * nota(p, N_DRIBLE) / 99)));     /* quem dribla mal demora mais a prender a bola */
+}
 void fds_passe_carrega(uint32_t p, int c) {     /* antes do passo de quem o controle move; quem chama devolve os botões depois */
+    curva(p, c);
     int s = segura(c), a = aperta(c), id = r8(p + J_ID), acao = r8(p + J_ACAO), dono = r8(DONO); uint32_t h = 0x8007583Cu + 8u * (uint32_t)c;
     if (!rolando()) { memset(&passe[c], 0, sizeof passe[c]); return; }
-    if (a & B_X) { passe[c].apertado = 1; passe[c].solto = 0; } else if (s & B_X) passe[c].apertado++; else passe[c].solto++;
+    /* chutar com o passe carregando desiste do passe: nada sai até os botões soltarem */
+    if (passe[c].n && passe[c].id == id && (a & B_O)) { passe[c].mudo = passe[c].bt | B_O; passe[c].n = passe[c].apertado = 0; passe[c].solto = 99; }
+    if (passe[c].mudo) { passe[c].mudo &= s; w16(h, s & ~passe[c].mudo); w16(h + 4, a & ~(passe[c].mudo | B_O)); return; }
+    int novo = (a & 0xF0) == B_X ? B_X : (a & 0xF0) == B_TRI ? B_TRI : 0, bt;
+    if (novo) { passe[c].apertado = 1; passe[c].solto = 0; if (!passe[c].n) passe[c].bt = novo; } else if (s & passe[c].bt) passe[c].apertado++; else passe[c].solto++;
     if (!passe[c].n) {
-        if (!(a & B_X) || (a & 0xF0) != B_X || dono != id || acao > 2 || lance[id].e || id == 1 || id == 12) return;
+        if (!novo || dono != id || acao > 2 || lance[id].e || id == 1 || id == 12) return;
         passe[c].id = id; passe[c].l1 = s & B_L1;
     } else if (passe[c].id != id || (a & 0xF0) || acao > 2 || (dono && dono != id)) { passe[c].n = 0; return; }
-    if (++passe[c].n < CHEIO && (s & B_X)) { w16(h, s & ~B_X); w16(h + 4, a & ~B_X); return; }
-    passe[c].n = 0; w16(h, s | B_X | passe[c].l1); w16(h + 4, a | B_X);
+    bt = passe[c].bt;
+    if (++passe[c].n < CHEIO && (s & bt)) { w16(h, s & ~bt); w16(h + 4, a & ~bt); return; }
+    passe[c].n = 0; w16(h, s | bt | passe[c].l1); w16(h + 4, a | bt);
 }
+/* em profundidade, quem segura também põe a bola mais à frente do companheiro */
+int fds_passe_pct(uint32_t p) {
+    int c = r8(p + J_CTRL), n;
+    if (!fifa || c > 3 || r8(p + 0x334) || r8(p + J_ACAO) != 6 || passe[c].bt != B_TRI) return 100;
+    n = passe[c].apertado > CHEIO ? CHEIO : passe[c].apertado; return n > TOQUE ? 100 + 14 * (n - TOQUE) / (CHEIO - TOQUE) : 100;
+}
+int fds_passe_botao(int c) { return passe[c & 3].bt; }
 int fds_passe_forca(int c, int *id) { *id = passe[c & 3].id; return passe[c & 3].n > TOQUE ? (passe[c & 3].n - TOQUE) * 100 / (CHEIO - TOQUE) : 0; }
 static int recebe(CPUState *cpu) {      /* quem recebe o passe curto: (quem passa) → ficha, 255 = ninguém */
     uint32_t p = cpu->gpr[4], q; int id = r8(p + J_ID), c = r8(p + J_CTRL), perto, foi, dir, base = id > 11 ? 12 : 1, n;
     double d[23], ang[23], min = 1e9, max = 0, quero, melhor = 1e9, k;
-    if (!fifa || c > 3 || r8(p + 0x334) || id < 1 || id > 22 || r8(p + J_ACAO) != 5) return 0;
+    if (!fifa || c > 3 || r8(p + 0x334) || id < 1 || id > 22 || (r8(p + J_ACAO) != 5 && r8(p + J_ACAO) != 6)) return 0;
     func_override_call_original(cpu);
     perto = foi = cpu->gpr[2] & 255; dir = r8(p + 0x34C); n = passe[c].solto < 20 ? passe[c].apertado : 0; if (n > CHEIO) n = CHEIO;
     for (int i = base; i < base + 11; i++) {
@@ -194,10 +217,59 @@ static int recebe(CPUState *cpu) {      /* quem recebe o passe curto: (quem pass
             quero = min + (max - min) * k;
             for (int i = base; i < base + 11; i++) if (d[i] > piso && d[i] < 10400 && ang[i] <= abre) { double v = fabs(d[i] - quero) + ang[i] * 30; if (v < melhor) { melhor = v; foi = i; } }
         }
+        /* ninguém daquele lado: em vez de bola no vazio, o mais perto do que foi pedido */
+        if (foi < base || foi > base + 10) for (int i = base; i < base + 11; i++) if (d[i] > 300 && d[i] < 10400 && ang[i] <= 88) { double v = d[i] + ang[i] * 45; if (v < melhor) { melhor = v; foi = i; } }
     }
     cpu->gpr[2] = (uint32_t)foi;
-    fds_evento("alvo_passe", "\"jogador\":%d,\"segurou\":%d,\"perto\":%d,\"dist_perto\":%d,\"alvo\":%d,\"dist\":%d", id, n, perto, perto < 23 ? (int)d[perto] : 0, foi, foi < 23 ? (int)d[foi] : 0);
+    fds_evento("alvo_passe", "\"jogador\":%d,\"acao\":%d,\"segurou\":%d,\"perto\":%d,\"dist_perto\":%d,\"alvo\":%d,\"dist\":%d", id, r8(p + J_ACAO), n, perto, perto < 23 ? (int)d[perto] : 0, foi, foi < 23 ? (int)d[foi] : 0);
     return 1;
+}
+
+/* ---- receber em movimento ---- o jogo manda quem recebe para um ponto e ele espera ali, parado. Aqui o ponto muda a cada passo:
+ * sem direcional, o primeiro lugar em que ele alcança a bola (vai ao encontro dela); com direcional, o mais longe daquele lado
+ * em que a bola ainda chega com força, para dominar correndo. Quem anda continua sendo a rotina do jogo. */
+enum { PONTO_X = 0x80075778, PONTO_Z = 0x8007577A };
+static struct { int x, z, dx, dz, vel, t; } bola;       /* a bola no último passo, para saber quanto ela anda */
+static struct { int passo, prazo, mais; } vai[23];         /* até quando quem recebe pode correr antes de dominar */
+static int ajustes, ajuste[3];
+static void encontra(uint32_t p, int c) {
+    int q = quer(c), melhor_t = -1; double bx = x_(JOG), bz = z_(JOG), dx = bola.dx, dz = bola.dz, v = hypot(dx, dz), k, melhor = -1e9, mx = 0, mz = 0;
+    double corre = r8(p + 0x34D) * (segura(c) & B_R2 ? 1.05 : .9) * .8, a = q * PI / 128;
+    int id = r8(p + J_ID);
+    if (r8(p + J_PASSO) < 1) memset(&vai[id], 0, sizeof vai[id]);
+    vai[id].passo++;
+    if (r8(p + J_PASSO) < 1 || r8(p + J_PASSO) > 3 || r8(DONO) || v < 12 || v > 400 || (int16_t)r16(JOG + J_Y) < -0x180 || longe(p, JOG) < 420) return;
+    /* chegou e a bola ainda demora: segue mais um pouco para o lado pedido */
+    if (rival(p, 850) || rival(JOG, 500)) q = -1;       /* marcado de perto, não há tempo para correr */
+    if (q >= 0 && vai[id].prazo && vai[id].prazo - vai[id].passo > 5 && vai[id].mais < 3 && hypot((int16_t)r16(PONTO_X) - x_(p), (int16_t)r16(PONTO_Z) - z_(p)) < 220) { vai[id].prazo += 6; vai[id].mais++; }
+    k = .98;
+    for (int t = 1; t < 90; t++) {
+        double d, vale;
+        bx += dx; bz += dz; dx *= k; dz *= k;
+        if (hypot(dx, dz) < 14 || fabs(bx) > 12700 || fabs(bz) > 8200) break;
+        d = hypot(bx - x_(p), bz - z_(p));
+        if (d > corre * t + 60) continue;
+        if (q < 0) { mx = bx; mz = bz; melhor_t = t; break; }
+        if (!vai[id].prazo) vai[id].prazo = vai[id].passo + t + 14;
+        if (melhor_t >= 0 && (d > 2600 || vai[id].passo + t > vai[id].prazo)) break;
+        vale = (bx - x_(p)) * cos(a) + (bz - z_(p)) * sin(a) - (corre * t - d) * .6;      /* chegar cedo demais é ficar parado */
+        if (vale > melhor) { melhor = vale; mx = bx; mz = bz; if (melhor_t < 0) melhor_t = t; }
+    }
+    if (melhor_t < 0) return;
+    ajustes++; ajuste[0] = (int)mx; ajuste[1] = (int)mz; ajuste[2] = melhor_t;
+    w16(PONTO_X, (uint16_t)(int)mx); w16(PONTO_Z, (uint16_t)(int)mz);
+}
+
+/* ---- domínio orientado ---- o domínio com o direcional do jogo vira o corpo e para; aqui ele sai jogando assim que toca na bola */
+void fds_orienta(uint32_t p) {
+    int id = r8(p + J_ID), c, alvo = r8(p + 0x33E), v = r8(p + 0x34D);
+    if (!fifa || r8(p + J_ACAO) != 0x0B || r8(p + J_PASSO) != 9 || r8(p + J_QUADRO) < 4 || r8(p + 0x334) || (c = quem_controla(id)) < 0 || quer(c) < 0) return;
+    if ((r8(DONO) && r8(DONO) != id) || longe(p, JOG) > 420 || r8(SUBFASE) != 1) return;
+    v = (int)(v * (.55 + .3 * nota(p, N_DOMINIO) / 99));
+    w8(DONO, (uint8_t)id); w8(0x8007B840u, (uint8_t)id); w8(JOG + J_ACAO, 3);
+    w8(p + J_RUMO, (uint8_t)alvo); w8(p + J_FRENTE, (uint8_t)vira(r8(p + J_FRENTE), alvo, 40)); w32(p + J_VEL, v);
+    w8(p + 0x344, 1); w8(p + J_ACAO, 1); w8(p + J_PASSO, 0);
+    fds_evento("dominio_orientado", "\"jogador\":%d,\"direcao\":%d", id, alvo);
 }
 
 /* antes da rotina do jogo; 1 = o passo deste jogador já foi feito */
@@ -217,6 +289,7 @@ int fds_comanda(CPUState *cpu, uint32_t p) {
             else if (dono == id && r16(JOG + J_Y) >= -0x60 && longe(p, JOG) < 0x180) comeca(id, p, PROTEGE);
         }
     }
+    if (c >= 0 && a == 0x0B) encontra(p, c);
     switch (lance[id].e) {
     case CERCA: r = cerca(cpu, id, p, c); break;
     case PROTEGE: r = protege(cpu, id, p, c); break;
@@ -246,6 +319,7 @@ static void quadro(void) {
     static struct { int s, n, foi; } at[4]; static int posto;
     int vale = fifa && fds_partida();
     relogio++; liga();
+    if (vale) { int x = x_(JOG), z = z_(JOG); if (x != bola.x || z != bola.z) { bola.dx = x - bola.x; bola.dz = z - bola.z; bola.x = x; bola.z = z; } }
     if (vale || posto) { botoes(vale); posto = vale; }
     for (int c = 0; c < 4; c++) {       /* L2 + seta: espera firmar, para a diagonal não virar duas */
         int s = vale && r8(FASE) == 6 && r8(PARADA) != 1 && (segura(c) & B_L2) ? seta[c] : 0;
@@ -257,8 +331,9 @@ static void quadro(void) {
 static void zera(void) { memset(lance, 0, sizeof lance); memset(insiste, 0, sizeof insiste); memset(passe, 0, sizeof passe); }
 static int comando(const char *a, char *r, int cap) {
     if (!strncmp(a, "mando", 5)) { unsigned b, x, y; mando.vale = sscanf(a + 5, "%x %u %u", &b, &x, &y) == 3; if (mando.vale) { mando.b = b & 0xFFFF; mando.x = x & 255; mando.y = y & 255; } return snprintf(r, cap, "{\"mando\":%d}", mando.vale); }
+    if (!strncmp(a, "curva ", 6)) { sem_curva = a[6] == '0'; return snprintf(r, cap, "{\"curvas\":%d}", curvas); }     /* teste: 0 desliga */
     if (strcmp(a, "comandos")) return 0;
-    int n = snprintf(r, cap, "{\"fifa\":%d,\"setas\":%d,\"perdidos\":%d,\"lances\":[", fifa, seta[0], conta[4]), k = 0;
+    int n = snprintf(r, cap, "{\"fifa\":%d,\"setas\":%d,\"perdidos\":%d,\"ajustes\":[%d,%d,%d,%d],\"lances\":[", fifa, seta[0], conta[4], ajustes, ajuste[0], ajuste[1], ajuste[2]), k = 0;
     for (int i = 1; i < 23; i++) if (lance[i].e) n += snprintf(r + n, cap - n, "%s{\"jogador\":%d,\"nome\":\"%s\",\"passo\":%d}", k++ ? "," : "", i, nome[lance[i].e], lance[i].t);
     return n + snprintf(r + n, cap - n, "]}");
 }

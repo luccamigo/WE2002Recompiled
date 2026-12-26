@@ -16,7 +16,7 @@
 #define FICHAS   24                     /* bola, 22 jogadores e o árbitro */
 
 typedef struct { uint32_t tam, nprova, nreloc, ntroca, base; const uint32_t *prova, *reloc, *troca, *dados; int posto; } Bloco;
-enum { MAX_BLOCO = 32, MAX_CLIPE = 64 };
+enum { MAX_BLOCO = 32, MAX_CLIPE = 192 };
 static Bloco bloco[MAX_BLOCO]; static int nbloco;
 static struct { int id; uint32_t lista; } clipe[MAX_CLIPE]; static int nclipe;
 static uint32_t *arquivo; static uint32_t arquivo_tam;

@@ -33,6 +33,7 @@
 
 static int ligado, orig, orig_k, quer, cpu_, antes_, entrou, sai, decide, indo, espera_fim, aplica_;       /* orig: 1 abrindo um modo do jogo, 2 dentro dele */
 static uint32_t segura_q, antes_q, orig_q;
+static int treina, relogio0; static uint32_t fora_;     /* treino livre: 1 só o goleiro do outro lado, 2 o time completo; o relógio não anda */
 static int g(CPUState *cpu, uint32_t f, uint32_t a, uint32_t b, uint32_t c) { return (int)psx_mod_call_guest(cpu, f, cpu->gpr[31], a, b, c, 0); }
 static int recente(uint32_t q) { return q && fds_quadro() - q < 10; }
 
@@ -61,6 +62,7 @@ void fds_nativo_joga(int a, int b, int cpu, int antes) {
     if (a >= 0) w8(TIMES, (uint8_t)a);
     if (b >= 0) w8(TIMES + 1, (uint8_t)b);
     cpu_ = cpu; antes_ = antes; quer = 1; entrou = sai = decide = 0;
+    treina = var("treino"); relogio0 = 0; fora_ = 0;
 }
 int fds_nativo_original(int k) { if (!fds_nativo_menu()) return 0; orig = 1; orig_k = k; orig_q = fds_quadro(); return 1; }
 static void lados(CPUState *cpu) {      /* quem controla cada time: 0 você em casa, 1 ninguém, 2 você fora, 3 um de cada lado, 4 os dois em casa */
@@ -305,12 +307,28 @@ static void carrega(void) {
     ligado = 0;
     for (int i = 0; i < fds_nsec; i++) if (!strcmp(fds_sec[i].nome, "tela") && !strcmp(fds_txt(&fds_sec[i], "quando", ""), "menu")) ligado = 1;
 }
+int fds_nativo_treino(void) { return treina && fds_nativo_nossa() && fds_carreira_competicao() < 0; }
+/* Treino livre: o relógio fica parado e, se pedido, os dez de linha do outro time saem com a bola rolando. Eles voltam
+ * nas bolas paradas, porque o jogo espera alguém para bater a saída, o lateral e o escanteio. */
+static void treino(void) {
+    const int rola = r8(SUBFASE) == 1; const int cpu = cpu_ == 2 ? 0 : 1;
+    if (!fds_nativo_treino() || r8(FASE) != 6) return;
+    if (r32(RELOGIO) > 0) { if (relogio0) w32(RELOGIO, relogio0); else if (rola) relogio0 = r32(RELOGIO); }
+    if (treina != 1) return;
+    for (int i = 1; i < 23; i++) {
+        const uint32_t p = fds_jog(i);
+        if (i == 1 || i == 12 || r8(p + J_TIME) != cpu) continue;
+        if (rola && r8(DONO) != i && r8(p + 1)) { w8(p + 1, 0); w8(p + 0x338, 1); fora_ |= 1u << i; }
+        else if (!rola && fora_ >> i & 1) { w8(p + 1, 1); w8(p + 0x338, 0); fora_ &= ~(1u << i); }
+    }
+}
 static void quadro(void) {
+    treino();
     if (r8(FASE) == 6 && r8(SUBFASE) != 10) decide = 0;
     if (r8(FASE) != 6 || r8(SUBFASE) != 10) indo = 0;
     if (orig == 1 && fds_quadro() - orig_q > 600) { orig = 2; fds_erro("o menu do jogo demorou para abrir"); }
 }
-static void zera(void) { orig = quer = antes_ = entrou = sai = decide = indo = espera_fim = aplica_ = 0; segura_q = antes_q = 0; }
+static void zera(void) { treina = 0; fora_ = 0; orig = quer = antes_ = entrou = sai = decide = indo = espera_fim = aplica_ = 0; segura_q = antes_q = 0; }
 static int comando(const char *a, char *r, int cap) {
     if (strcmp(a, "nativo")) return 0;
     return snprintf(r, (size_t)cap, "{\"ligado\":%d,\"menu\":%d,\"nossa\":%d,\"original\":%d,\"antes\":%d,\"cobre\":%d,\"decide\":%d,\"sai\":%d,\"aplica\":%d,\"piloto\":%d}", fds_nativo(), fds_nativo_menu(), fds_nativo_nossa(), orig, fds_nativo_antes(), fds_nativo_cobre(), decide, sai, aplica_, fds_pilotando());

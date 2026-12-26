@@ -44,9 +44,22 @@ static struct { int tem, ano, dia, pos; char clube[32], comp[40]; } slot[3];
 static Cor rgb(uint32_t c) { return c << 8 | 255; }
 /* Visual retrô: as mesmas telas, com as cores, os cantos retos e as letras dos menus do projeto. */
 static int retro, azul_, letra_[2] = { 0, 1 };
+/* Visual claro: o mesmo dos menus de frente.c (papel, painéis brancos, linha escolhida em preto, rodapé preto).
+ * escuro_ diz que o trecho está sobre preto ou sobre uma cor cheia: ali as letras continuam claras. */
+static int claro, escuro_;
+#define TAM(normal, no_claro) (claro ? (no_claro) : (normal))
 static Cor cor_(Cor c) {
     static const struct { Cor de, para; } t[] = { { PAINEL, 0x0C2252FF }, { LINHA_, 0x2A56A8FF }, { ESCURO, 0x040817FF }, { 0x101A2EFF, 0x0E1A50FF }, { 0x0E1728FF, 0x071235FF }, { 0x141D2EFF, 0x091840FF },
         { 0x121A29FF, 0x061233FF }, { 0x131C2CFF, 0x071538FF }, { 0x131C2EFF, 0x071538FF }, { 0x1B2740FF, 0x0F2B66FF }, { 0x25405FFF, 0x2F7BE6FF }, { 0x1E3450FF, 0x123C93FF }, { 0x1A2E48FF, 0x123C93FF }, { 0x111A2BF0, 0x0C2660F0 }, { CINZA, 0xB9C6E4FF }, { FRACO, 0x7C93C4FF }, { AMARELO, 0xFFD84AFF } };
+    static const struct { Cor de, para; } k[] = { { BRANCO, 0x15181CFF }, { CINZA, 0x5F656CFF }, { FRACO, 0x7A8079FF }, { PAINEL, 0xFFFFFFFF }, { LINHA_, 0xD3D6CFFF }, { VERDE, 0x1C7A45FF }, { AMARELO, 0x96650BFF }, { VERMELHO, 0xB33A3AFF }, { AZUL, 0x2F6FB8FF }, { 0xFFD700FF, 0x96650BFF },
+        { ESCURO, 0xE9EBE6FF }, { 0x101A2EFF, 0xE9EBE6FF }, { 0x121A29FF, 0xFFFFFFFF }, { 0x131C2CFF, 0xFFFFFFFF }, { 0x131C2EFF, 0xFFFFFFFF }, { 0x1B2740FF, 0xFFFFFFFF }, { 0x141D2EFF, 0xF1F2EEFF }, { 0x5A4A1AFF, 0xFFE9A8FF }, { 0x46526AFF, 0xA3A89FFF }, { 0x060A12C0, 0x0A0D10B0 } };
+    static const struct { Cor de, para; } e[] = { { BRANCO, 0xFFFFFFFF }, { CINZA, 0xD3D6CFFF }, { FRACO, 0xA3A89FFF }, { LINHA_, 0x343A42FF }, { ESCURO, 0x15181CFF } };
+    if (claro) {
+        if (c == 0x25405FFF || c == 0x1E3450FF || c == 0x1A2E48FF) return 0x15181CFFu;
+        if (escuro_) { for (int i = 0; i < (int)(sizeof e / sizeof *e); i++) if (e[i].de == c) return e[i].para; }
+        else for (int i = 0; i < (int)(sizeof k / sizeof *k); i++) if (k[i].de == c) return k[i].para;
+        return c;
+    }
     if (retro) for (int i = 0; i < (int)(sizeof t / sizeof *t); i++) if (t[i].de == c) return t[i].para;
     return c;
 }
@@ -57,13 +70,21 @@ static void ret_(float x, float y, float w, float h, Cor a, Cor b, float r, floa
         if ((azul_ = a == VERDE && w >= 100 && h > 24)) { a = 0x25405FFFu; b = 0x1E3450FFu; bo = 2; cb = 0xF4F6FFFFu; }   /* botão em foco: letra branca */
         if (a == PAINEL && bo <= 0 && w > 300 && h >= 100) { bo = 2; cb = 0x2A7BE4FFu; }
     }
+    if (claro) { if ((r * 2 != w || w != h) && !(escuro_ && h == 22 && w != 46)) r = 0; if (a == 0x25405FFF) bo = 0; }
     tela_ret(x, y, w, h, cor_(a), cor_(b), r, bo, cor_(cb));
 }
 static float larg_(int f, float t, const char *s) { return tela_largura(letra_[f & 1], t, s); }
-static float texto_(int f, float t, float x, float y, Cor c, const char *s) { return tela_texto(letra_[f & 1], t, x, y, azul_ && c == ESCURO ? BRANCO : cor_(c), s); }
+static float texto_(int f, float t, float x, float y, Cor c, const char *s) { return tela_texto(letra_[f & 1], t, x, y, azul_ && c == ESCURO ? BRANCO : claro && !escuro_ && c == ESCURO ? 0xFFFFFFFFu : cor_(c), s); }
 #define tela_ret ret_
 #define tela_largura larg_
 #define tela_texto texto_
+/* cor da competição para letra: clareada nos fundos escuros, escurecida no papel */
+static Cor cor_comp(uint32_t c) {
+    int l = (int)((c >> 16 & 255) * 3 + (c >> 8 & 255) * 6 + (c & 255)) / 10;
+    if (!claro) return rgb(c | 0x606060);
+    if (l <= 95) return rgb(c & 0xFFFFFF);
+    return rgb((uint32_t)((int)(c >> 16 & 255) * 95 / l) << 16 | (uint32_t)((int)(c >> 8 & 255) * 95 / l) << 8 | (uint32_t)((int)(c & 255) * 95 / l));
+}
 static char *q_(void) { static char b[24][200]; static int i; return b[i = (i + 1) % 24]; }
 static const char *f_(const char *f, ...) { char *b = q_(); va_list a; va_start(a, f); vsnprintf(b, 200, f, a); va_end(a); return b; }
 static const char *din(int v) { char *b = q_(); return cm_milhares(v, b, 200); }
@@ -86,7 +107,7 @@ static void tri(float x, float y, float l, int d, Cor c) {     /* setas e o bot�
 static float botao_(float x, float y, char b) {                 /* devolve a largura */
     switch (b) {
     case 'O': tela_ret(x, y + 3, 20, 20, 0, 0, 10, 3, 0xFF7A8AFF); return 20;
-    case 'X': tc(1, 30, x + 10, y - 2, 0x8FB6FFFF, "\xC3\x97"); return 20;
+    case 'X': if (claro) { for (int i = 0; i < 28; i++) { const float a = (float)i * .5f; cx(x + 3 + a, y + 6 + a, 3, 2.4f, 0x8FB6FFFF, 0); cx(x + 16.5f - a, y + 6 + a, 3, 2.4f, 0x8FB6FFFF, 0); } return 20; } tc(1, 30, x + 10, y - 2, 0x8FB6FFFF, "\xC3\x97"); return 20;
     case 'Q': tela_ret(x + 1, y + 4, 18, 18, 0, 0, 2, 3, 0xF29BE0FF); return 20;
     case 'T': tri(x + 1, y + 4, 18, 0, 0x5FE0B5FF); return 20;
     case 'L': case 'S': { const char *s = b == 'L' ? "L1 R1" : "Start"; float w = tela_largura(1, 16, s) + 14; tela_ret(x, y + 2, w, 22, LINHA_, LINHA_, 6, 0, 0); te(1, 16, x + 7, y + 5, BRANCO, s); return w; }
@@ -95,9 +116,13 @@ static float botao_(float x, float y, char b) {                 /* devolve a lar
     }
 }
 static void dicas(const char *s) {                              /* "O Abrir|X Voltar" */
-    float x = 48; cx(0, 672, TELA_L, 48, 0x0E1728FF, 0);
-    while (s && *s) { const char *f = strchr(s, '|'); char b[64]; int n = f ? (int)(f - s) : (int)strlen(s); snprintf(b, sizeof b, "%.*s", n, s); x += botao_(x, 683, b[0]) + 8; te(0, 20, x, 685, CINZA, b + 2); x += tela_largura(0, 20, b + 2) + 28; s = f ? f + 1 : NULL; }
+    float x = 48; const float d = TAM(0.f, 2.f), v = TAM(28.f, 30.f);
+    if (claro) { escuro_ = 1; cx(-4000, 668, 9280, 3000, 0x15181CFF, 0); } else cx(0, 672, TELA_L, 48, 0x0E1728FF, 0);
+    while (s && *s) { const char *f = strchr(s, '|'); char b[64]; int n = f ? (int)(f - s) : (int)strlen(s); snprintf(b, sizeof b, "%.*s", n, s); x += botao_(x, 683 - d, b[0]) + 8; te(0, 20, x, 685 - d, TAM(CINZA, BRANCO), b + 2); x += tela_largura(0, 20, b + 2) + v; s = f ? f + 1 : NULL; }
+    escuro_ = 0;
 }
+/* no visual claro, o canto direito do rodapé explica a opção em foco */
+static void explica(const char *s) { if (!claro || !s || !*s) return; escuro_ = 1; td(0, 20, 1232, 683, CINZA, s); escuro_ = 0; }
 static int img[MAXC];
 static void escudo(int c, float x, float y, float l) {
     const Clube *k; int g; if (c < 0 || c >= M->nc) return;
@@ -105,13 +130,40 @@ static void escudo(int c, float x, float y, float l) {
     if (img[c] >= 0) { int w = 1, h = 1; float e; tela_imagem_tam(img[c], &w, &h); e = l / (float)(w > h ? w : h); tela_img(img[c], x + (l - (float)w * e) / 2, y + (l - (float)h * e) / 2, (float)w * e, (float)h * e, 0xFFFFFFFFu, 0); return; }
     g = (int)((k->cor1 >> 16 & 255) * 3 + (k->cor1 >> 8 & 255) * 6 + (k->cor1 & 255)) / 10;
     tela_ret(x + l * .06f, y, l * .88f, l, rgb(k->cor1), rgb(k->cor1), l * .3f, l * .07f, rgb(k->cor2));
-    if (l >= 26) tc(1, l * .36f, x + l / 2, y + l * .3f, g > 140 ? ESCURO : BRANCO, k->sigla);
+    if (l >= 26) { const int e = escuro_; escuro_ = claro; tc(1, l * .36f, x + l / 2, y + l * .3f, g > 140 ? ESCURO : BRANCO, k->sigla); escuro_ = e; }
 }
 static const char *const POS[8] = { "GOL", "ZAG", "LAT", "VOL", "MEI", "ARM", "ATA", "PON" };
-static void pos_(int p, float x, float y) { static const Cor c[4] = { 0xD9A441FF, 0x3F8AE0FF, 0x37A86BFF, 0xD85C5CFF }; cx(x, y, 46, 22, c[p == 0 ? 0 : p < 3 ? 1 : p < 6 ? 2 : 3], 5); tc(1, 16, x + 23, y + 3, BRANCO, POS[p & 7]); }
+static void pos_(int p, float x, float y) {
+    static const Cor c[2][4] = { { 0xD9A441FF, 0x3F8AE0FF, 0x37A86BFF, 0xD85C5CFF }, { 0xB98524FF, 0x2F6FB8FF, 0x2F8357FF, 0xB33A3AFF } }; const int e = escuro_;
+    cx(x, y, 46, 22, c[claro][p == 0 ? 0 : p < 3 ? 1 : p < 6 ? 2 : 3], 5); escuro_ = claro; tc(1, 16, x + 23, y + 3, BRANCO, POS[p & 7]); escuro_ = e;
+}
 static const char *data_(int dia, int ano) { static const char *const s[7] = { "seg", "ter", "qua", "qui", "sex", "s\xC3\xA1" "b", "dom" }; int d, m, a, w; cm_data(M, dia, &d, &m, &a, &w); return ano ? f_("%s, %02d/%02d/%d", s[w % 7], d, m, a) : f_("%s, %02d/%02d", s[w % 7], d, m); }
 static int posicao_em(int k, int c) { static Posicao t[MAXC]; int n = cm_tabela(M, k, -1, t); for (int i = 0; i < n; i++) if (t[i].clube == c) return i + 1; return 0; }
+/* o que cada tela faz, em uma linha: em cima da própria tela e no rodapé da central */
+static const char *dica_tela(int t) {
+    switch (t) {
+    case ELENCO: return "Seus jogadores: renove contratos, ponha \xC3\xA0 venda ou dispense.";
+    case ESCALA: return "Forma\xC3\xA7\xC3\xA3o, titulares e banco do pr\xC3\xB3ximo jogo.";
+    case MERCADO: return "Procure e contrate jogadores de outros clubes.";
+    case PROPOSTAS: return "O que outros clubes oferecem pelos seus jogadores.";
+    case CONVITES: return "Clubes que querem voc\xC3\xAA como t\xC3\xA9" "cnico.";
+    case BASE: return "Seus jogadores de at\xC3\xA9 21 anos, do mais ao menos promissor.";
+    case TABELAS: return "Classifica\xC3\xA7\xC3\xA3o, rodadas e mata-mata de cada competi\xC3\xA7\xC3\xA3o.";
+    case JOGOS: return "Todos os jogos do seu clube na temporada.";
+    case FINANCAS: return "Quanto entra e quanto sai do caixa do clube.";
+    case METAS: return "O que a diretoria espera de voc\xC3\xAA nesta temporada.";
+    case NUMEROS: return "Seu elenco em n\xC3\xBAmeros, os artilheiros e a sua hist\xC3\xB3ria.";
+    case NOTICIAS: return "Tudo o que aconteceu no clube e nas competi\xC3\xA7\xC3\xB5" "es.";
+    default: return NULL;
+    }
+}
 static void cabecalho(const char *t, const char *dir) {
+    if (claro) {
+        const char *s = EU >= 0 ? f_("%s, temporada %d", CL(EU)->nome, M->ano) : f_("Sem clube, temporada %d", M->ano), *d = dica_tela(T); float x = 48, w = dir ? tela_largura(1, 24, dir) + 30 : 0;
+        if (EU >= 0) { escudo(EU, 48, 22, 60); x = 126; }
+        te(1, 46, x, 14, BRANCO, cabe(1, 46, t, 1232 - x - w)); te(0, 20, x, 66, CINZA, d ? d : s); if (d) td(0, 19, 1232, 67, CINZA, s); if (dir) td(1, 24, 1232, 28, BRANCO, dir);
+        cx(48, 98, 1184, 2, LINHA_, 0); return;
+    }
     float x = 48; if (retro) { ret_(0, 16, 1280, 76, 0x25405FFFu, 0x1E3450FFu, 0, 0, 0); cx(0, 13, 1280, 3, 0x0E8A45FFu, 0); }
     if (EU >= 0) { escudo(EU, 48, 26, 52); x = 116; }
     te(1, 38, x, 26, BRANCO, t);
@@ -119,7 +171,16 @@ static void cabecalho(const char *t, const char *dir) {
     if (dir) td(1, 22, 1232, 34, BRANCO, dir);
     cx(48, 96, 1184, 2, LINHA_, 0);
 }
-static void abas_(const char *const *n, int q, int s) { float x = 48; for (int i = 0; i < q; i++) { float w = tela_largura(1, 19, n[i]) + 28; cx(x, 108, w, 34, i == s ? retro ? 0x25405FFFu : VERDE : PAINEL, 8); te(1, 19, x + 14, 116, i == s ? retro ? BRANCO : ESCURO : CINZA, n[i]); x += w + 8; } }
+static void abas_(const char *const *n, int q, int s) {
+    if (claro) {    /* a escolhida em preto; se não couberem todas, a lista anda até mostrar a escolhida */
+        float x = 48, a = 0; int k = 0;
+        for (int i = 0; i <= s && i < q; i++) a += tela_largura(1, 20, n[i]) + 36;
+        while (k < s && a > 1184) a -= tela_largura(1, 20, n[k++]) + 36;
+        for (int i = k; i < q; i++) { float w = tela_largura(1, 20, n[i]) + 30; if (x + w > 1233) break; escuro_ = i == s; cx(x, 108, w, 34, escuro_ ? 0x25405FFFu : PAINEL, 0); te(1, 20, x + 15, 115, escuro_ ? BRANCO : CINZA, n[i]); escuro_ = 0; x += w + 6; }
+        return;
+    }
+    float x = 48; for (int i = 0; i < q; i++) { float w = tela_largura(1, 19, n[i]) + 28; cx(x, 108, w, 34, i == s ? retro ? 0x25405FFFu : VERDE : PAINEL, 8); te(1, 19, x + 14, 116, i == s ? retro ? BRANCO : ESCURO : CINZA, n[i]); x += w + 8; }
+}
 
 typedef void (*Linha)(int i, float x, float y, float w, float h);
 static void rol(int n, float x, float y, float w, float h, int vis, const char *nada, Linha f) {
@@ -130,7 +191,7 @@ static void rol(int n, float x, float y, float w, float h, int vis, const char *
     if (*s >= *t + vis) *t = *s - vis + 1;
     if (*t > n - vis) *t = n > vis ? n - vis : 0;
     if (!n) { tc(0, 22, x + w / 2, y + 60, CINZA, nada); return; }
-    for (int i = *t; i < n && i < *t + vis; i++) { float yy = y + (float)(i - *t) * h; if (i == *s) tela_ret(x, yy, w, h - 3, 0x25405FFF, 0x1E3450FF, 8, 2, VERDE); else if ((i & 1) == 0) cx(x, yy, w, h - 3, 0x141D2EFF, 8); f(i, x, yy, w, h - 3); }
+    for (int i = *t; i < n && i < *t + vis; i++) { float yy = y + (float)(i - *t) * h; if (claro) { escuro_ = i == *s; cx(x, yy, w, h - 1, escuro_ ? 0x25405FFFu : PAINEL, 0); f(i, x, yy, w, h - 3); escuro_ = 0; continue; } if (i == *s) tela_ret(x, yy, w, h - 3, 0x25405FFF, 0x1E3450FF, 8, 2, VERDE); else if ((i & 1) == 0) cx(x, yy, w, h - 3, 0x141D2EFF, 8); f(i, x, yy, w, h - 3); }
     if (n > vis) { float a = h * (float)vis, b = a * (float)vis / (float)n; cx(x + w + 8, y, 5, a, PAINEL, 2); cx(x + w + 8, y + (a - b) * (float)*t / (float)(n - vis), 5, b, FRACO, 2); }
 }
 
@@ -204,15 +265,17 @@ static int quantas_not(void) { return M->nn < MAXN ? M->nn : MAXN; }
 
 /* ---- telas ---- */
 static void t_inicio(void) {
-    tc(1, 54, 640, 96, BRANCO, "Carreira"); tc(0, 22, 640, 160, CINZA, "Escolha onde guardar ou continuar a sua carreira.");
+    if (claro) { te(1, 46, 48, 36, BRANCO, "Carreira"); te(0, 22, 48, 94, CINZA, "Dirija um clube por v\xC3\xA1rias temporadas. Escolha um dos tr\xC3\xAAs lugares para come\xC3\xA7" "ar ou continuar."); }
+    else { tc(1, 54, 640, 96, BRANCO, "Carreira"); tc(0, 22, 640, 160, CINZA, "Escolha onde guardar ou continuar a sua carreira."); }
     for (int i = 0; i < 3; i++) {
-        float x = 100 + (float)i * 370, y = 230; int s = L[T].sel == i; tela_ret(x, y, 340, 300, s ? 0x25405FFF : PAINEL, s ? 0x1A2E48FF : PAINEL, 16, s ? 3 : 0, VERDE);
+        float x = claro ? 48 + (float)i * 402 : 100 + (float)i * 370, y = TAM(230.f, 190.f); int s = L[T].sel == i; escuro_ = claro && s; tela_ret(x, y, TAM(340.f, 380.f), 300, s ? 0x25405FFF : PAINEL, s ? 0x1A2E48FF : PAINEL, 16, s ? 3 : 0, VERDE);
         te(1, 20, x + 24, y + 22, s ? VERDE : FRACO, f_("Carreira %d", i + 1));
-        if (slot[i].tem == 1) { te(1, 30, x + 24, y + 80, BRANCO, cabe(1, 30, slot[i].clube, 292)); te(0, 21, x + 24, y + 130, CINZA, f_("Temporada %d", slot[i].ano)); if (slot[i].pos) te(0, 21, x + 24, y + 160, CINZA, cabe(0, 21, f_("%d\xC2\xBA na %s", slot[i].pos, slot[i].comp), 292)); te(1, 21, x + 24, y + 240, s ? VERDE : CINZA, "Continuar"); }
+        if (slot[i].tem == 1) { te(1, 30, x + 24, y + 80, BRANCO, cabe(1, 30, slot[i].clube, 292)); te(0, 21, x + 24, y + 130, CINZA, f_("Temporada %d", slot[i].ano)); if (slot[i].pos) te(0, 21, x + 24, y + 160, CINZA, cabe(0, 21, f_("%d\xC2\xBA na %s", slot[i].pos, slot[i].comp), 292)); te(1, TAM(21.f, 28.f), x + 24, y + TAM(240.f, 236.f), s ? VERDE : CINZA, "Continuar"); }
         else if (slot[i].tem == 2) { te(1, 26, x + 24, y + 80, AMARELO, "N\xC3\xA3o abre"); te(0, 19, x + 24, y + 125, CINZA, "Feita em outra vers\xC3\xA3o."); te(0, 19, x + 24, y + 150, CINZA, "Apague para usar o lugar."); }
-        else { te(1, 30, x + 24, y + 80, CINZA, "Vazia"); te(1, 21, x + 24, y + 240, s ? VERDE : CINZA, "Come\xC3\xA7" "ar"); }
+        else { te(1, 30, x + 24, y + 80, CINZA, "Vazia"); te(1, TAM(21.f, 28.f), x + 24, y + TAM(240.f, 236.f), s ? VERDE : CINZA, "Come\xC3\xA7" "ar"); }
+        escuro_ = 0;
     }
-    dicas(slot[L[T].sel].tem ? "O Abrir|Q Apagar|X Sair" : "O Come\xC3\xA7" "ar|X Sair");
+    dicas(slot[L[T].sel].tem ? "O Abrir|Q Apagar|X Sair" : "O Come\xC3\xA7" "ar|X Sair"); explica("O jogo salva sozinho depois de cada partida e ao sair.");
 }
 static int cl_[MAXC], ncl;
 static void lista_clubes(void) { ncl = 0; for (int i = 0; i < M->nc; i++) if (CL(i)->divisao == aba[CLUBES]) cl_[ncl++] = i; for (int i = 1; i < ncl; i++) for (int k = i; k && strcmp(CL(cl_[k])->nome, CL(cl_[k - 1])->nome) < 0; k--) { int t = cl_[k]; cl_[k] = cl_[k - 1]; cl_[k - 1] = t; } }
@@ -221,7 +284,7 @@ static int ligas(int *o) { int n = 0; for (int i = 0; i < cfg.ncomp; i++) if (cf
 static void t_clubes(void) {
     int lg[MAXK], n = ligas(lg), s = 0, c; const char *nm[MAXK]; const Clube *k;
     for (int i = 0; i < n; i++) { nm[i] = cfg.comp[lg[i]].nome; if (lg[i] == aba[T]) s = i; }
-    te(1, 38, 48, 30, BRANCO, "Qual clube voc\xC3\xAA vai dirigir?"); abas_(nm, n, s); lista_clubes();
+    te(1, TAM(38.f, 46.f), 48, TAM(30.f, 14.f), BRANCO, "Qual clube voc\xC3\xAA vai dirigir?"); if (claro) te(0, 20, 48, 66, CINZA, "Clube forte tem mais dinheiro e elenco; clube pequeno \xC3\xA9 um desafio maior."); abas_(nm, n, s); lista_clubes();
     rol(ncl, 48, 156, 520, 42, 12, "Nenhum clube nesta divis\xC3\xA3o.", ln_clube);
     if (ncl) {
         c = cl_[L[T].sel]; k = CL(c); tela_ret(620, 156, 612, 500, PAINEL, 0x121A29FF, 16, 0, 0); escudo(c, 650, 186, 110); te(1, 36, 786, 196, BRANCO, cabe(1, 36, k->nome, 420)); te(0, 21, 786, 246, CINZA, cfg.comp[aba[T]].nome);
@@ -236,9 +299,17 @@ enum { MN_ANDA, MN_ELENCO, MN_ESCALA, MN_MERCADO, MN_PROP, MN_BASE, MN_TAB, MN_J
 static const int MN_TELA[NMN] = { 0, ELENCO, ESCALA, MERCADO, PROPOSTAS, BASE, TABELAS, JOGOS, FINANCAS, METAS, NUMEROS, NOTICIAS, 0 };
 static const char *mn_nome(int i) {
     static const char *const n[NMN] = { "", "Elenco", "Escala\xC3\xA7\xC3\xA3o", "Mercado", "Propostas", "Jovens da base", "Tabelas", "Calend\xC3\xA1rio", "Finan\xC3\xA7" "as", "Objetivos", "Estat\xC3\xADsticas", "Not\xC3\xAD" "cias", "Salvar e sair" };
-    if (i == MN_ANDA) return M->fim_temp ? "Fechar a temporada" : andando ? "Avan\xC3\xA7" "ando\xE2\x80\xA6" : M->pend >= 0 ? "Dia de jogo" : "Avan\xC3\xA7" "ar";
+    if (i == MN_ANDA) return M->fim_temp ? "Fechar a temporada" : andando ? "Avan\xC3\xA7" "ando\xE2\x80\xA6" : M->pend >= 0 ? "Dia de jogo" : claro ? "Avan\xC3\xA7" "ar o tempo" : "Avan\xC3\xA7" "ar";
     if (i == MN_PROP && EU < 0) return "Convites";
+    if (claro && i == MN_TAB) return "Tabelas e rodadas";
+    if (claro && i == MN_PROP) return "Propostas recebidas";
     return n[i];
+}
+static const char *mn_dica(int i) {
+    if (andando) return "O tempo est\xC3\xA1 passando. Aperte X para parar.";
+    if (i == MN_ANDA) return M->fim_temp ? "Encerra a temporada, mostra os campe\xC3\xB5" "es e abre a pr\xC3\xB3xima." : M->pend >= 0 ? "Hoje tem jogo: jogue, assista ou veja s\xC3\xB3 o resultado." : "Passa os dias at\xC3\xA9 o pr\xC3\xB3ximo jogo, proposta ou aviso.";
+    if (i == MN_SAIR) return "Guarda a carreira e volta ao menu principal.";
+    return dica_tela(i == MN_PROP && EU < 0 ? CONVITES : MN_TELA[i]);
 }
 static int mn_vale(int i) { return EU >= 0 || i == MN_ANDA || i == MN_PROP || i == MN_TAB || i == MN_NOT || i == MN_NUM || i == MN_SAIR; }
 static void ult_(const Clube *k, float x, float y) { static const Cor c[4] = { VERMELHO, AMARELO, VERDE, LINHA_ }; for (int i = 0; i < 5; i++) cx(x + (float)(4 - i) * 22, y, 16, 16, c[k->ult[i] & 3], 8); }
@@ -248,6 +319,12 @@ static void t_central(void) {
     cabecalho("Carreira", data_(M->dia, 1));
     for (int i = 0; i < NMN; i++) {
         float y = 112 + (float)i * 42; int s = L[T].sel == i, v = mn_vale(i), q = i == MN_PROP ? (EU < 0 ? M->nconv : npr) : i == MN_NOT ? nv : 0;
+        if (claro) {
+            const int av = i == MN_ANDA; escuro_ = s; cx(48, y, 320, 40, av && s ? 0x1C7A45FF : s ? 0x25405FFF : PAINEL, 0); if (av && !s) cx(48, y, 6, 40, 0x1C7A45FF, 0);
+            te(1, 25, 66, y + 6, !v ? 0x46526AFF : av && !s ? VERDE : BRANCO, mn_nome(i));
+            if (q > 0 && v) { const char *b = f_("%d", q > 99 ? 99 : q); float w = tela_largura(1, 19, b) + 16; if (w < 26) w = 26; cx(356 - w, y + 7, w, 26, 0xFFD23FFF, 0); escuro_ = 1; tc(1, 19, 356 - w / 2, y + 10, ESCURO, b); }
+            escuro_ = 0; continue;
+        }
         if (s) cx(48, y, 320, 38, i == MN_ANDA ? VERDE : 0x25405FFF, 9); else if (i == MN_ANDA) cx(48, y, 320, 38, 0x1F6B45FF, 9);
         te(i == MN_ANDA || s, 22, 66, y + 8, !v ? 0x46526AFF : s && i == MN_ANDA ? ESCURO : BRANCO, mn_nome(i));
         if (q > 0 && v) { const char *b = f_("%d", q > 99 ? 99 : q); float w = tela_largura(1, 17, b) + 16; cx(354 - w, y + 8, w, 22, AMARELO, 11); te(1, 17, 362 - w, y + 11, ESCURO, b); }
@@ -257,7 +334,7 @@ static void t_central(void) {
     if (EU < 0) { te(1, 30, 430, 140, AMARELO, "Voc\xC3\xAA est\xC3\xA1 sem clube"); te(0, 21, 430, 186, CINZA, M->nconv ? f_("%d clube%s quer%s conversar. Abra Convites.", M->nconv, M->nconv > 1 ? "s" : "", M->nconv > 1 ? "em" : "") : "Avance o tempo: novos convites chegam a cada m\xC3\xAAs."); }
     else if (px < 0) { te(1, 28, 430, 150, BRANCO, M->fim_temp ? "A temporada acabou" : "Sem jogos marcados"); te(0, 21, 430, 192, CINZA, "Avance para seguir at\xC3\xA9 a pr\xC3\xB3xima data."); }
     else {
-        const Jogo *g = &M->g[px]; char fz[60]; te(1, 19, 430, 128, rgb(cfg.comp[g->comp].cor | 0x606060), cfg.comp[g->comp].nome); td(0, 19, 1202, 128, CINZA, f_("%s, %s", cm_fase(M, g, fz, sizeof fz), data_(g->dia, 0)));
+        const Jogo *g = &M->g[px]; char fz[60]; te(1, 19, 430, 128, cor_comp(cfg.comp[g->comp].cor), cfg.comp[g->comp].nome); td(0, 19, 1202, 128, CINZA, f_("%s, %s", cm_fase(M, g, fz, sizeof fz), data_(g->dia, 0)));
         escudo(g->casa, 470, 162, 92); escudo(g->fora, 1070, 162, 92); tc(1, 25, 516, 266, BRANCO, cabe(1, 25, CL(g->casa)->nome, 230)); tc(1, 25, 1116, 266, BRANCO, cabe(1, 25, CL(g->fora)->nome, 230));
         tc(1, 40, 816, 176, CINZA, "\xC3\x97"); { int f = g->dia - M->dia; tc(1, 22, 816, 232, f <= 0 ? VERDE : BRANCO, f <= 0 ? "\xC3\x89 hoje" : f == 1 ? "Amanh\xC3\xA3" : f_("Faltam %d dias", f)); }
         ult_(CL(g->casa), 463, 296); ult_(CL(g->fora), 1063, 296);
@@ -272,7 +349,7 @@ static void t_central(void) {
     }
     cx(400, 450, 832, 206, PAINEL, 14); te(1, 19, 420, 462, CINZA, "\xC3\x9Altimas not\xC3\xAD" "cias");
     for (int i = 0; i < 5 && i < quantas_not(); i++) { const Noticia *n = &M->nt[(M->nn - 1 - i) % MAXN]; te(0, 20, 420, 492 + (float)i * 32, i < nv ? BRANCO : CINZA, cabe(0, 20, n->txt, 790)); }
-    dicas(andando ? "X Parar" : "O Abrir|X Salvar e sair");
+    dicas(andando ? "X Parar" : "O Abrir|X Salvar e sair"); if (!P) explica(mn_dica(L[T].sel));
 }
 static void t_elenco(void) { lista_elenco(); cabecalho(T == BASE ? "Jovens da base" : "Elenco", T == BASE ? f_("%d jovens", nel) : f_("%d jogadores, folha de %s", nel, din(cm_folha(M, EU)))); cab_jog(108); rol(nel, 48, 134, 1176, 38, 14, T == BASE ? "Nenhum jogador de at\xC3\xA9 21 anos." : "Elenco vazio.", ln_jog); dicas("O Ver jogador|X Voltar"); }
 
@@ -294,14 +371,15 @@ static void t_escala(void) {
     const Clube *k = cf(); const int8_t *pp, *px, *py; const char *nm; papeis(k, &pp, &px, &py, &nm); lista_escala();
     cabecalho("Escala\xC3\xA7\xC3\xA3o", f_("For\xC3\xA7" "a %d", cm_forca(M, EU)));
     tela_ret(48, 112, 660, 544, 0x1D7A46FF, 0x155C35FF, 16, 0, 0); tela_ret(68, 132, 620, 504, 0, 0, 0, 2, 0xFFFFFF40); cx(68, 383, 620, 2, 0xFFFFFF40, 0); tela_ret(308, 314, 140, 140, 0, 0, 70, 2, 0xFFFFFF40); tela_ret(228, 536, 300, 100, 0, 0, 0, 2, 0xFFFFFF40); tela_ret(228, 132, 300, 100, 0, 0, 0, 2, 0xFFFFFF40);
+    escuro_ = claro;
     for (int i = 0; i < 11; i++) {
         const Jogador *j = k->esc[i] >= 0 ? &M->j[k->esc[i]] : NULL; float x = i ? 68 + 620 * ((float)py[i - 1] - 8) / 88 : 378, y = i ? 590 - 430 * ((float)px[i - 1] - 6) / 40 : 600; int f = L[T].sel == i, mm = marcado == i;
         tela_ret(x - 21, y - 21, 42, 42, rgb(CL(EU)->cor1), rgb(CL(EU)->cor1), 21, f || mm ? 4 : 2, mm ? AMARELO : f ? BRANCO : rgb(CL(EU)->cor2));
         if (j) { const char *n = cabe(1, 17, j->curto, 120); float w = tela_largura(1, 17, n) + 12; tc(1, 20, x, y - 9, (CL(EU)->cor1 >> 8 & 255) > 150 ? ESCURO : BRANCO, f_("%d", j->numero)); cx(x - w / 2, y + 23, w, 20, 0x0B1220C0, 5); tc(1, 17, x, y + 25, cm_pode(j) ? BRANCO : VERMELHO, n); }
     }
-    te(1, 22, 740, 114, VERDE, nm); if (cfg.nforma) { tri(1186, 119, 14, 3, CINZA); tri(1206, 119, 14, 1, CINZA); }
+    escuro_ = 0; te(1, 22, 740, 114, VERDE, nm); if (cfg.nforma) { tri(1186, 119, 14, 3, CINZA); tri(1206, 119, 14, 1, CINZA); }
     rol(nes, 740, 146, 476, 34, 15, "", ln_esc);
-    dicas(marcado >= 0 ? "O Trocar com este|X Cancelar" : "O Trocar jogador|L Forma\xC3\xA7\xC3\xA3o|Q Escalar os melhores|T Ver jogador|X Voltar");
+    dicas(marcado >= 0 ? (claro ? "O Trocar com este|X Cancelar  (escolha quem entra no lugar)" : "O Trocar com este|X Cancelar") : "O Trocar jogador|L Forma\xC3\xA7\xC3\xA3o|Q Escalar os melhores|T Ver jogador|X Voltar");
 }
 static void t_mercado(void) {
     static const char *const o[4] = { "N\xC3\xADvel", "Pre\xC3\xA7o", "Mais novos", "Potencial" }, *const f[4] = { "Todos", "Cabem no caixa", "Sem contrato", "\xC3\x80 venda" }; const char *n[9] = { "Todos" };
@@ -321,8 +399,10 @@ static int rodada_de(int k) { int r = 0, ult = 0; for (int i = 0; i < M->ng; i++
 static int ult_rodada(int k) { int u = 0; for (int i = 0; i < M->ng; i++) if (M->g[i].comp == k && !M->g[i].fase && M->g[i].rodada > u) u = M->g[i].rodada; return u; }
 static void confronto(const Jogo *g, float x, float y, float w) {
     int e = g->casa == EU || g->fora == EU; if (e) cx(x, y - 4, w, 34, 0x25405FFF, 6);
+    escuro_ = claro && e;
     td(e, 20, x + w / 2 - 82, y + 3, BRANCO, cabe(e, 20, w > 600 ? CL(g->casa)->nome : CL(g->casa)->curto, w / 2 - 90)); escudo(g->casa, x + w / 2 - 74, y, 26); escudo(g->fora, x + w / 2 + 48, y, 26); te(e, 20, x + w / 2 + 82, y + 3, BRANCO, cabe(e, 20, w > 600 ? CL(g->fora)->nome : CL(g->fora)->curto, w / 2 - 90));
     if (g->feito) { tc(1, 20, x + w / 2, y + 3, BRANCO, f_("%d x %d", g->g[0], g->g[1])); if (g->p[0] >= 0 && g->p[0] + g->p[1] > 0) tc(0, 15, x + w / 2, y + 21, AMARELO, f_("%d x %d nos p\xC3\xAAnaltis", g->p[0], g->p[1])); } else tc(0, 17, x + w / 2, y + 5, FRACO, f_("%.5s", strchr(data_(g->dia, 0), ',') + 2));
+    escuro_ = 0;
 }
 static int tab_prep = -1;
 static void t_tabelas(void) {
@@ -336,25 +416,28 @@ static void t_tabelas(void) {
     if (c->tipo == LIGA || (lig && s < gr)) {
         static Posicao p[MAXC]; int n = cm_tabela(M, k, c->tipo == LIGA ? -1 : s, p), vis = 19, r = c->tipo == LIGA ? s : rodada_de(k); float y = 178, hh = 25, yy = 178; static const char *const h[8] = { "Pts", "J", "V", "E", "D", "GP", "GC", "SG" };
         if (n > vis) { if (L[T].topo > n - 20) L[T].topo = n - 20; if (n <= 20) L[T].topo = 0; vis = 20; hh = 24; }
+        if (claro) cx(48, 148, 716, 510, PAINEL, 0);
         if (c->tipo != LIGA) te(1, 20, 60, 152, VERDE, f_("Grupo %c", 'A' + s));
         for (int i = 0; i < 8; i++) td(0, 17, 430 + (float)i * 46, 154, FRACO, h[i]);
         for (int i = L[T].topo; i < n && i < L[T].topo + vis; i++, y += hh) {
             const Posicao *q = &p[i]; int v[8] = { q->pts, q->j, q->v, q->e, q->d, q->gp, q->gc, q->gp - q->gc }, e = q->clube == EU; Cor z = c->tipo == GRUPOS ? (i < c->passam ? VERDE : 0) : i < c->sobe && c->sobe_para >= 0 ? VERDE : i >= n - c->desce && c->desce_para >= 0 ? VERMELHO : i == 0 ? 0xFFD700FF : 0;
             if (e) cx(48, y - 1, 716, hh, 0x25405FFF, 5);
-            if (z) cx(48, y + 1, 4, hh - 4, z, 2);
+            escuro_ = claro && e; if (z) cx(48, y + 1, 4, hh - 4, z, 2);
             td(1, 18, 86, y + 2, CINZA, f_("%d", i + 1)); escudo(q->clube, 96, y, 21); te(e, 19, 126, y + 2, BRANCO, cabe(e, 19, CL(q->clube)->nome, 250));
             for (int t = 0; t < 8; t++) td(t == 0, 19, 430 + (float)t * 46, y + 2, t ? CINZA : BRANCO, f_("%d", v[t]));
+            escuro_ = 0;
         }
         cx(784, 152, 448, 506, PAINEL, 14); tc(1, 20, 1008, 164, BRANCO, f_("Rodada %d", r + 1)); if (c->tipo == LIGA) { tri(806, 167, 14, 3, CINZA); tri(1196, 167, 14, 1, CINZA); }
         yy = 200; for (int i = 0; i < M->ng && yy < 640; i++) { const Jogo *g = &M->g[i]; if (g->comp != k || g->fase || g->rodada != r || (c->tipo == GRUPOS && g->grupo != s)) continue; confronto(g, 794, yy, 428); yy += 44; }
         dicas(c->tipo == LIGA ? "L Competi\xC3\xA7\xC3\xA3o|H Rodada|X Voltar" : "L Competi\xC3\xA7\xC3\xA3o|H Grupo ou fase|X Voltar");
+        if (claro && c->tipo == LIGA) { const int so = c->sobe > 0 && c->sobe_para >= 0, ca = c->desce > 0 && c->desce_para >= 0; explica(so && ca ? "Faixa verde: sobe. Faixa vermelha: cai." : so ? "Faixa verde: sobe de divis\xC3\xA3o." : ca ? "Faixa vermelha: cai de divis\xC3\xA3o." : NULL); }
     } else {
         int f = s - (lig ? gr : 0) + 1, n = 0, pul = L[T].topo; float y = 200; char fz[60] = "Aguardando o sorteio"; for (int i = 0; i < M->ng; i++) if (M->g[i].comp == k && M->g[i].fase == f) { cm_fase(M, &M->g[i], fz, sizeof fz); break; }
-        { char *v = strchr(fz, ','); if (v) *v = 0; } tc(1, 24, 640, 156, VERDE, fz); tri(330, 160, 16, 3, CINZA); tri(934, 160, 16, 1, CINZA);
+        { char *v = strchr(fz, ','); if (v) *v = 0; } if (claro) cx(220, 186, 840, 472, PAINEL, 0); tc(1, 24, 640, 156, VERDE, fz); tri(330, 160, 16, 3, CINZA); tri(934, 160, 16, 1, CINZA);
         for (int i = 0; i < M->ng; i++) n += M->g[i].comp == k && M->g[i].fase == f;
         if (pul > n - 11) pul = L[T].topo = n > 11 ? n - 11 : 0;
         for (int i = 0; i < M->ng && y < 640; i++) { const Jogo *g = &M->g[i]; if (g->comp != k || g->fase != f || pul-- > 0) continue; confronto(g, 240, y, 800); y += 41; }
-        dicas(n > 11 ? "L Competi\xC3\xA7\xC3\xA3o|H Fase|X Voltar  (cima e baixo: mais jogos)" : "L Competi\xC3\xA7\xC3\xA3o|H Fase|X Voltar");
+        dicas(n > 11 ? "L Competi\xC3\xA7\xC3\xA3o|H Fase|X Voltar  (cima e baixo: mais jogos)" : "L Competi\xC3\xA7\xC3\xA3o|H Fase|X Voltar"); if (claro && !n) tc(0, 22, 640, 320, CINZA, "Os jogos desta fase aparecem depois do sorteio.");
     }
 }
 static void t_jogos(void) { lista_jogos(); cabecalho("Calend\xC3\xA1rio", data_(M->dia, 1)); rol(njg, 48, 114, 1176, 39, 14, "Nenhum jogo marcado.", ln_jogo); dicas("X Voltar"); }
@@ -408,7 +491,7 @@ static struct { int g; char aut[2][240]; } R_;
 static void t_placar(void) {
     const Jogo *g = &M->g[R_.g]; char fz[60]; const Comp *c = &cfg.comp[g->comp]; int l = g->fora == EU, a = g->g[l], b = g->g[!l], pn = g->p[0] >= 0 && g->p[0] + g->p[1] > 0;
     if (pn) { a = g->p[l]; b = g->p[!l]; }
-    tc(1, 22, 640, 60, rgb(c->cor | 0x606060), c->nome); tc(0, 20, 640, 92, CINZA, cm_fase(M, g, fz, sizeof fz)); tela_ret(90, 140, 1100, 340, PAINEL, 0x121A29FF, 20, 0, 0);
+    tc(1, 22, 640, 60, cor_comp(c->cor), c->nome); tc(0, 20, 640, 92, CINZA, cm_fase(M, g, fz, sizeof fz)); tela_ret(90, 140, 1100, 340, PAINEL, 0x121A29FF, 20, 0, 0);
     escudo(g->casa, 180, 176, 130); escudo(g->fora, 970, 176, 130); tc(1, 28, 245, 324, BRANCO, cabe(1, 28, CL(g->casa)->nome, 290)); tc(1, 28, 1035, 324, BRANCO, cabe(1, 28, CL(g->fora)->nome, 290));
     tc(1, 92, 640, 190, BRANCO, f_("%d  \xC3\x97  %d", g->g[0], g->g[1])); if (pn) tc(1, 24, 640, 296, AMARELO, f_("%d x %d nos p\xC3\xAAnaltis", g->p[0], g->p[1])); if (g->wo) tc(0, 22, 640, 296, AMARELO, "Partida abandonada");
     tc(1, 24, 640, 330, a > b ? VERDE : a < b ? VERMELHO : AMARELO, pn ? a > b ? "Classificado" : "Eliminado" : a > b ? "Vit\xC3\xB3ria" : a < b ? "Derrota" : "Empate");
@@ -437,7 +520,7 @@ static void j_jog(void) {
     { const struct { const char *a, *b; Cor c; } r[] = { { "N\xC3\xADvel", f_("%d", j->nivel / 10), tom(j->nivel / 10) }, { id < 23 ? "Pode chegar a" : "Potencial", j->clube == EU || id > 22 ? f_("%d", (j->pot > j->nivel ? j->pot : j->nivel) / 10) : f_("%d a %d", (j->pot > j->nivel ? j->pot : j->nivel) / 10 - 4, (j->pot > j->nivel ? j->pot : j->nivel) / 10 + 4), BRANCO }, { "Valor", din(cm_valor(M, j)), BRANCO }, { "Sal\xC3\xA1rio", din(j->salario), BRANCO }, { "Contrato", j->clube >= 0 ? f_("at\xC3\xA9 %d", j->fim) : "livre", BRANCO }, { "Situa\xC3\xA7\xC3\xA3o", s, c }, { "Moral", f_("%d", j->moral), tom(j->moral) }, { "F\xC3\xADsico", f_("%d%%", j->fisico), tom(j->fisico) }, { "Nesta temporada", f_("%d jogos, %d gols", j->jogos, j->gols), BRANCO }, { "Na carreira", f_("%d jogos, %d gols", j->cjogos, j->cgols), BRANCO } };
       for (int i = 0; i < 10; i++) { float y = 180 + (float)i * 35; te(0, 20, 172, y, CINZA, r[i].a); td(1, 20, 560, y, r[i].c, r[i].b); cx(172, y + 28, 388, 1, LINHA_, 0); } }
     for (int i = 0; i < NAT; i++) { float y = 180 + (float)i * 23.4f; int v = j->at[i] > 99 ? 99 : j->at[i]; te(0, 18, 610, y, CINZA, at[i]); barra(820, y + 8, 230, v, tom(v)); td(1, 18, 1106, y, BRANCO, f_("%d", v)); }
-    { float x = 172, w = 936.f / (float)nac; for (int i = 0; i < nac; i++, x += w) { int f = i == acs; tela_ret(x, 576, w - 12, 46, f ? VERDE : LINHA_, f ? VERDE : LINHA_, 10, 0, 0); tc(1, 20, x + (w - 12) / 2, 589, f ? ESCURO : BRANCO, ac_nome(ac[i])); } }
+    { float x = 172, w = 936.f / (float)nac; for (int i = 0; i < nac; i++, x += w) { int f = i == acs; tela_ret(x, 576, w - 12, 46, f ? VERDE : LINHA_, f ? VERDE : LINHA_, 10, 0, 0); tc(1, TAM(20.f, 24.f), x + (w - 12) / 2, TAM(589.f, 586.f), f ? ESCURO : BRANCO, ac_nome(ac[i])); } }
     dicas("H Escolher|O Confirmar|X Fechar");
 }
 static int of_campo;
@@ -446,8 +529,9 @@ static void j_oferta(void) {
     te(1, 28, 326, 160, BRANCO, f_("%s %s", of_nova ? "Oferta por" : "Renovar com", cabe(1, 28, j->nome, 420))); te(0, 19, 326, 200, CINZA, f_("Pede %s por m\xC3\xAAs%s", din(s), livre ? "." : f_(". O clube quer %s.", din(cm_pedido(M, pj)))));
     for (int i = 0; i < 4; i++) {
         static const char *const n[3] = { "Valor ao clube", "Sal\xC3\xA1rio por m\xC3\xAAs", "Dura\xC3\xA7\xC3\xA3o" }; float y = 244 + (float)i * 68; int f = of_campo == i; if (i == 0 && livre) continue;
-        tela_ret(326, y, 628, 56, i == 3 ? (f ? VERDE : LINHA_) : f ? 0x25405FFF : 0x141D2EFF, i == 3 ? (f ? VERDE : LINHA_) : f ? 0x25405FFF : 0x141D2EFF, 10, 0, 0);
-        if (i == 3) tc(1, 23, 640, y + 17, f ? ESCURO : BRANCO, of_nova ? "Enviar oferta" : "Renovar"); else { te(0, 21, 346, y + 18, CINZA, n[i]); tc(1, 24, 800, y + 16, BRANCO, i == 0 ? din(of_v) : i == 1 ? din(of_s) : f_("%d ano%s", of_a, of_a > 1 ? "s" : "")); if (f) { tri(650, y + 21, 15, 3, VERDE); tri(934, y + 21, 15, 1, VERDE); } }
+        tela_ret(326, y, 628, 56, i == 3 ? (f ? VERDE : LINHA_) : f ? 0x25405FFF : 0x141D2EFF, i == 3 ? (f ? VERDE : LINHA_) : f ? 0x25405FFF : 0x141D2EFF, 10, 0, 0); escuro_ = claro && f && i < 3;
+        if (i == 3) tc(1, TAM(23.f, 28.f), 640, y + TAM(17.f, 13.f), f ? ESCURO : BRANCO, of_nova ? "Enviar oferta" : "Renovar"); else { te(0, 21, 346, y + 18, CINZA, n[i]); tc(1, 24, 800, y + 16, BRANCO, i == 0 ? din(of_v) : i == 1 ? din(of_s) : f_("%d ano%s", of_a, of_a > 1 ? "s" : "")); if (f) { tri(650, y + 21, 15, 3, VERDE); tri(934, y + 21, 15, 1, VERDE); } }
+        escuro_ = 0;
     }
     te(0, 18, 326, 528, FRACO, f_("Caixa: %s. Folha: %s por m\xC3\xAAs.", din(CL(EU)->saldo), din(cm_folha(M, EU)))); dicas("H Mudar|L Mudar muito|O Confirmar|X Voltar");
 }
@@ -455,12 +539,12 @@ static void quebra(const char *t, float x, float y, float w, float tam, Cor c) {
 static void j_msg(void) { tela_ret(340, 230, 600, 250, 0x1B2740FF, 0x131C2EFF, 20, 2, LINHA_); if (P == P_MSG) { tc(1, 28, 640, 258, VERDE, pm_t); quebra(pm_x, 640, 314, 520, 22, BRANCO); dicas("O Continuar"); } else { tc(1, 28, 640, 258, AMARELO, "Tem certeza?"); quebra(ps_x, 640, 314, 520, 22, BRANCO); dicas("O Sim|X N\xC3\xA3o"); } }
 static void j_jogo(void) {
     static const char *const n[4] = { "Jogar a partida", "Assistir ao computador", "S\xC3\xB3 o resultado", "Mudar a escala\xC3\xA7\xC3\xA3o" }; const Jogo *g = &M->g[M->pend]; char fz[60];
-    tela_ret(240, 90, 800, 530, 0x1B2740FF, 0x131C2EFF, 20, 2, LINHA_); tc(1, 22, 640, 116, rgb(cfg.comp[g->comp].cor | 0x606060), cfg.comp[g->comp].nome); tc(0, 19, 640, 146, CINZA, cm_fase(M, g, fz, sizeof fz));
+    tela_ret(240, 90, 800, 530, 0x1B2740FF, 0x131C2EFF, 20, 2, LINHA_); tc(1, 22, 640, 116, cor_comp(cfg.comp[g->comp].cor), cfg.comp[g->comp].nome); tc(0, 19, 640, 146, CINZA, cm_fase(M, g, fz, sizeof fz));
     escudo(g->casa, 330, 180, 90); escudo(g->fora, 860, 180, 90); tc(1, 24, 375, 282, BRANCO, cabe(1, 24, CL(g->casa)->nome, 250)); tc(1, 24, 905, 282, BRANCO, cabe(1, 24, CL(g->fora)->nome, 250)); tc(1, 40, 640, 200, CINZA, "\xC3\x97");
     tc(0, 19, 375, 314, CINZA, f_("For\xC3\xA7" "a %d", cm_forca(M, g->casa))); tc(0, 19, 905, 314, CINZA, f_("For\xC3\xA7" "a %d", cm_forca(M, g->fora)));
     if (g->perna == 2) { int s[2]; cm_soma(M, g, s); tc(0, 20, 640, 314, AMARELO, f_("Na soma: %d x %d", s[0], s[1])); }
-    for (int i = 0; i < 4; i++) { float y = 356 + (float)i * 62; int f = pjogo == i; tela_ret(340, y, 600, 52, f ? VERDE : LINHA_, f ? VERDE : LINHA_, 10, 0, 0); tc(1, 23, 640, y + 15, f ? ESCURO : BRANCO, n[i]); }
-    dicas("O Escolher|X Voltar");
+    for (int i = 0; i < 4; i++) { float y = 356 + (float)i * 62; int f = pjogo == i; tela_ret(340, y, 600, 52, f ? VERDE : LINHA_, f ? VERDE : LINHA_, 10, 0, 0); tc(1, TAM(23.f, 28.f), 640, y + TAM(15.f, 11.f), f ? ESCURO : BRANCO, n[i]); }
+    dicas("O Escolher|X Voltar"); { static const char *const d[4] = { "Voc\xC3\xAA controla o seu time em campo.", "O computador joga pelos dois times e voc\xC3\xAA s\xC3\xB3 assiste.", "Simula a partida na hora e mostra o placar.", "Troque forma\xC3\xA7\xC3\xA3o, titulares e banco antes do jogo." }; explica(d[pjogo & 3]); }
 }
 
 /* ---- arquivo ---- três lugares por projeto, fora do pacote: publicar o projeto de novo não apaga a carreira */
@@ -724,21 +808,23 @@ int fds_carreira_controle(int c, uint16_t v, uint16_t novo, int livre) {   /* 1 
 void fds_carreira_convite(void) {       /* no menu principal, uma etiqueta diz qual botão abre a carreira */
     static const struct { int b; const char *n; } n[] = { { B_SELECT, "Select" }, { B_L1, "L1" }, { B_R1, "R1" }, { B_L2, "L2" }, { B_R2, "R2" }, { B_TRI, "Tri\xC3\xA2ngulo" }, { B_QUAD, "Quadrado" } }; const char *s = ""; float a, w;
     for (int i = 0; i < 7; i++) if (n[i].b == bt_abre) s = n[i].n;
-    a = tela_largura(1, 20, s) + 20; w = a + tela_largura(1, 22, "Carreira") + 44; tela_ret(1232 - w, 656, w, 46, 0x111A2BF0, 0x111A2BF0, 23, 2, VERDE); cx(1244 - w, 664, a, 30, VERDE, 15); te(1, 20, 1254 - w, 670, ESCURO, s); te(1, 22, 1256 - w + a, 668, BRANCO, "Carreira");
+    a = tela_largura(1, 20, s) + 20; w = a + tela_largura(1, 22, "Carreira") + 44;
+    if (claro) { escuro_ = 1; cx(1216 - w, 670, w + 16, 46, 0x15181CFF, 0); cx(1244 - w, 679, a, 26, LINHA_, 0); te(1, 20, 1254 - w, 683, BRANCO, s); te(1, 22, 1256 - w + a, 681, BRANCO, "Carreira"); escuro_ = 0; return; }
+    tela_ret(1232 - w, 656, w, 46, 0x111A2BF0, 0x111A2BF0, 23, 2, VERDE); cx(1244 - w, 664, a, 30, VERDE, 15); te(1, 20, 1254 - w, 670, ESCURO, s); te(1, 22, 1256 - w + a, 668, BRANCO, "Carreira");
 }
 int fds_carreira_convida(void) { return tem && bt_abre && !T && !pt && fds_no_menu() && !fds_pilotando(); }
 
 static void desenha(void) {
     static void (*const f[NTELA])(void) = { NULL, t_inicio, t_clubes, t_central, t_elenco, t_escala, t_mercado, t_prop, t_elenco, t_tabelas, t_jogos, t_fin, t_metas, t_num, t_not, t_conv, t_placar, t_virada };
-    tela_comeca();
+    tela_comeca(); escuro_ = 0;
     if (T) {
         tela_ret(-4000, -4000, 9280, 8720, ESCURO, ESCURO, 0, 0, 0); tela_ret(0, 0, TELA_L, TELA_A, retro ? ESCURO : 0x101A2EFF, retro ? 0x101A2EFF : ESCURO, 0, 0, 0);
         if (retro) { cx(22, 0, 3, 720, 0x1B49C455u, 0); cx(1254, 0, 3, 720, 0x1B49C4AAu, 0); cx(0, 664, 1280, 3, 0x0E8A45FFu, 0); }
         f[T]();
         if (P) { tela_ret(-4000, -4000, 9280, 8720, 0x060A12C0, 0x060A12C0, 0, 0, 0); if (P == P_JOG) j_jog(); else if (P == P_OFERTA) j_oferta(); else if (P == P_JOGO) j_jogo(); else j_msg(); }
-        if (aviso[0] && fds_quadro() < aviso_ate) { float w = tela_largura(1, 22, cabe(1, 22, aviso, 900)) + 48; tela_ret(640 - w / 2, 24, w, 46, 0x25405FFF, 0x25405FFF, 23, 2, AMARELO); tc(1, 22, 640, 36, BRANCO, cabe(1, 22, aviso, 900)); }
+        if (aviso[0] && fds_quadro() < aviso_ate) { float w = tela_largura(1, 22, cabe(1, 22, aviso, 900)) + 48; tela_ret(640 - w / 2, 24, w, 46, 0x25405FFF, 0x25405FFF, 23, 2, AMARELO); escuro_ = claro; tc(1, 22, 640, 36, BRANCO, cabe(1, 22, aviso, 900)); escuro_ = 0; }
     } else if (capa_) {
-        const Jogo *g = &M->g[pt_g]; char fz[60]; tela_ret(-4000, -4000, 9280, 8720, ESCURO, ESCURO, 0, 0, 0); tc(1, 24, 640, 120, rgb(cfg.comp[g->comp].cor | 0x606060), cfg.comp[g->comp].nome); tc(0, 21, 640, 156, CINZA, cm_fase(M, g, fz, sizeof fz));
+        const Jogo *g = &M->g[pt_g]; char fz[60]; tela_ret(-4000, -4000, 9280, 8720, ESCURO, ESCURO, 0, 0, 0); tc(1, 24, 640, 120, cor_comp(cfg.comp[g->comp].cor), cfg.comp[g->comp].nome); tc(0, 21, 640, 156, CINZA, cm_fase(M, g, fz, sizeof fz));
         escudo(g->casa, 260, 230, 190); escudo(g->fora, 830, 230, 190); tc(1, 34, 355, 446, BRANCO, CL(g->casa)->nome); tc(1, 34, 925, 446, BRANCO, CL(g->fora)->nome); tc(1, pt == SAINDO ? 90.f : 70.f, 640, 280, BRANCO, pt == SAINDO ? f_("%d  \xC3\x97  %d", S.g[0], S.g[1]) : "\xC3\x97");
         tc(0, 22, 640, 590, CINZA, pt == SAINDO ? "Fim de jogo. Voltando para a carreira\xE2\x80\xA6" : "Preparando a partida\xE2\x80\xA6");
     }
@@ -769,7 +855,7 @@ static void carrega(void) {
     fecha_tudo(); tem = 0; bt_abre = 0; free(dados); dados = NULL;
     if (!s || !cm_regras()) { sujo = 0; return; }
     dados = fds_le(fds_txt(s, "dados", "carreira.bin"), &ndados); cm_notas(dados, dados ? ndados : 0); if (!dados) { fds_erro("carreira: falta carreira.bin no pacote"); return; }
-    retro = !strcmp(fds_txt(s, "visual", ""), "retro"); letra_[0] = fds_num(s, "letra", 0); letra_[1] = fds_num(s, "letra_titulo", 1);
+    retro = !strcmp(fds_txt(s, "visual", ""), "retro"); claro = !strcmp(fds_txt(s, "visual", ""), "claro"); letra_[0] = fds_num(s, "letra", 0); letra_[1] = fds_num(s, "letra_titulo", 1);
     b = fds_txt(s, "botao", ""); { static const struct { const char *n; int b; } n[] = { { "select", B_SELECT }, { "l1", B_L1 }, { "r1", B_R1 }, { "l2", B_L2 }, { "r2", B_R2 }, { "triangulo", B_TRI }, { "quadrado", B_QUAD } }; for (int i = 0; i < 7; i++) if (!strcmp(n[i].n, b)) bt_abre = n[i].b; }
     if (!tela_fonte(0, "fontes/normal.ttf") | !tela_fonte(1, "fontes/forte.ttf")) { fds_erro("carreira: falta a letra no pacote"); return; }
     tem = 1; tela_liga();

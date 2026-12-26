@@ -255,6 +255,7 @@ static int campo(struct CPUState *cpu) {
  * Durante a partida há ainda um corte mais grosso, pela distância até o alvo da câmera, também na medida antiga.
  * Aqui o corte grosso fica desligado; quem o jogo escondeu mas cai na tela larga ganha a marca "nunca esconder"
  * e a conta roda de novo, para o jogo mesmo escolher o modelo (perto ou longe) e o nível de detalhe. */
+int fds_fifa(void);
 static int bonecos(struct CPUState *cpu) {
     uint32_t volta = 0, corte;
     if (!larga || apertado) return 0;
@@ -265,7 +266,9 @@ static int bonecos(struct CPUState *cpu) {
         uint32_t j = JOGADORES + i * 0x38C;
         int x = (int16_t)psx_mod_read_half(j + 0x14), y = (int16_t)psx_mod_read_half(j + 0x16);
         if (!psx_mod_read_byte(j + 1) || psx_mod_read_byte(j) || psx_mod_read_byte(j + 0x338) != 1) continue;
-        if (x < -BORDA_BONECO || x > BORDA_BONECO || y < -152 || y > 104) continue;
+        int z = (int)psx_mod_read_word(j + 0x19C), baixo = 104;     /* y é o do peito: com ele abaixo da borda, a cabeça ainda aparece */
+        if (z > 0x200 && fds_fifa()) baixo += 520 * (int)psx_mod_read_word(0x800757F4u) / z;
+        if (x < -BORDA_BONECO || x > BORDA_BONECO || y < -152 || y > baixo) continue;
         psx_mod_write_byte(j, 1); volta |= 1u << i;
     }
     if (volta) {

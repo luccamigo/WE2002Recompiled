@@ -16,6 +16,7 @@ typedef struct {
     int folego, cancela, encadeia, cpu;
     int d_quando, d_raio, d_abre, d_chance, d_dur, d_anim, d_vel, d_lado;
 } Drible;
+#define EMBALO 9
 #define MAXD 64
 static Drible lista[MAXD]; static int nd, cpu_usa;
 
@@ -30,7 +31,7 @@ static int setor(const char *t, int n) {        /* no sentido do giro do jogo; 8
     return -1;
 }
 
-static struct { int d, t, f0, esp, bx, bz, tecla; unsigned visto; } ativo[23];         /* d = drible + 1 */
+static struct { int d, t, f0, esp, bx, bz, tecla, vem; unsigned visto; } ativo[23];         /* d = drible + 1 */
 static struct { int t, dur, anim, vel, rumo; } abalo[23];
 static struct { int d, esp, ate; } espera[4];                      /* gesto reconhecido, à espera da bola */
 static struct { int d, esp, t; } quase[4];                          /* gesto que ainda pode virar outro maior */
@@ -160,7 +161,7 @@ static void anima(uint32_t p, int id, int q) {
 static void comeca(int id, uint32_t p, int qual, int esp) {
     const Drible *d = &lista[qual]; uint32_t b = bola(); int f = r8(p + J_FRENTE);
     double dx = r16(b + J_X) - r16(p + J_X), dz = r16(b + J_Z) - r16(p + J_Z), c = cos(rad(f)), s = sin(rad(f));
-    ativo[id].d = qual + 1; ativo[id].t = ativo[id].tecla = 0; ativo[id].visto = 0; ativo[id].f0 = f; ativo[id].esp = esp ? -1 : 1;
+    ativo[id].d = qual + 1; ativo[id].t = ativo[id].tecla = 0; ativo[id].visto = 0; ativo[id].f0 = f; ativo[id].esp = esp ? -1 : 1; ativo[id].vem = r32(p + J_VEL) * 100 / (r8(p + 0x34D) ? r8(p + 0x34D) : 1);
     ativo[id].bx = (int)(dx * c + dz * s); ativo[id].bz = (int)(-dx * s + dz * c) * sentido();
     w8(p + 0x344, 1);                                       /* emenda suave com a animação que vinha */
     w8(p + J_ESPELHO, (uint8_t)((d->inverte != 0) ^ (esp != 0)));
@@ -209,6 +210,7 @@ static int anda(CPUState *cpu, int id, uint32_t p) {        /* um passo do rotei
     k = agora(d, t);
     frente = (f0 + k.giro * s) & 255;
     x = k.vel; z = k.lado * s;
+    if (fds_fifa() && t < EMBALO && x < ativo[id].vem) x += (ativo[id].vem - x) * (EMBALO - t) / EMBALO;     /* o embalo da corrida entra no drible e some aos poucos */
     vel = (int)(sqrt(x * x + z * z) * r8(p + 0x34D) / 100);
     w8(p + J_FRENTE, (uint8_t)frente);
     w8(p + J_RUMO, (uint8_t)(vel ? f0 + angulo(x, z) : frente));
