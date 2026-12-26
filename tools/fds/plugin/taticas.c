@@ -59,18 +59,19 @@ static void le(FdsTatica *k, const FdsSec *s) {
     if (fds_lista(fds_txt(s, "marca", ""), q, 10) == 10) for (int i = 0; i < 10; i++) k->marca[i] = (uint8_t)cabe(q[i], 0, 9);
 }
 static int do_time(const FdsSec *s, int vaga) { int q[8], n = fds_lista(fds_txt(s, "times", ""), q, 8); while (n--) if (q[n] == vaga) return 1; return 0; }
-static void do_projeto(int t, int k, FdsTatica *o) {
-    const FdsSec *s; int vaga = r8(TIMES + t);
+static void do_projeto(int vaga, int k, FdsTatica *o) {
+    const FdsSec *s;
     memset(o, 0, sizeof *o); snprintf(o->nome, sizeof o->nome, "%s", de_fabrica[k].nome); o->forma = de_fabrica[k].forma; memcpy(o->e, de_fabrica[k].e, sizeof o->e);
     for (int n = 0; (s = fds_acha(k ? "atalho" : "tatica", n)) != NULL; n++)
         if (do_time(s, vaga) && (!k || fds_num(s, "seta", 0) == fds_tatica_seta[k])) { le(o, s); snprintf(o->nome, sizeof o->nome, "%s", fds_txt(s, "nome", o->nome)); }
 }
-static const char *arquivo(int t) {      /* pelo nome do clube: a vaga pode mudar quando o projeto muda */
-    static char b[32]; int vaga = r8(TIMES + t); const char *n = fds_nome_clube(vaga); uint32_t h = 2166136261u;
+static const char *arquivo_de(int vaga) {      /* pelo nome do clube: a vaga pode mudar quando o projeto muda */
+    static char b[32]; const char *n = fds_nome_clube(vaga); uint32_t h = 2166136261u;
     if (!n) { snprintf(b, sizeof b, "tatica-vaga%d.dat", vaga); return b; }
     while (*n) h = (h ^ (uint8_t)*n++) * 16777619u;
     snprintf(b, sizeof b, "tatica-%08x.dat", h); return b;
 }
+static const char *arquivo(int t) { return arquivo_de(r8(TIMES + t)); }
 static int certa(const FdsTatica *k) {   /* arquivo do disco: nada fora da faixa entra */
     if (!memchr(k->nome, 0, sizeof k->nome) || k->tem > 3 || k->forma < -1 || k->forma >= NPRONTA) return 0;
     for (int i = 0; i < TA_CAMPOS; i++) if (k->e[i] != G && (k->e[i] < fds_tatica_campo[i].min || k->e[i] > fds_tatica_campo[i].max)) return 0;
@@ -80,10 +81,15 @@ static int certa(const FdsTatica *k) {   /* arquivo do disco: nada fora da faixa
 }
 static void carrega_time(int t) {
     uint32_t n = 0; Guardado *g = NULL;
-    for (int k = 0; k < 9; k++) do_projeto(t, k, &ta[t][k]);
+    for (int k = 0; k < 9; k++) do_projeto(r8(TIMES + t), k, &ta[t][k]);
     if (fds_fifa() && (g = (Guardado *)fds_guardado_le(arquivo(t), &n)) != NULL && n == sizeof *g && g->versao == VERSAO)
         for (int k = 0; k < 9; k++) if (g->t[k].mexida && certa(&g->t[k])) ta[t][k] = g->t[k];
     free(g); de[t] = r8(TIMES + t); ativa[t] = 0;
+}
+void fds_tatica_nomes(int vaga, char nome[9][28]) {     /* sem time em campo: os nomes dos atalhos deste clube */
+    uint32_t n = 0; FdsTatica x; Guardado *g = (Guardado *)fds_guardado_le(arquivo_de(vaga), &n); int ok = g && n == sizeof *g && g->versao == VERSAO;
+    for (int k = 0; k < 9; k++) { do_projeto(vaga, k, &x); memcpy(nome[k], ok && g->t[k].mexida && certa(&g->t[k]) ? g->t[k].nome : x.nome, 28); }
+    free(g);
 }
 static void confere(void) { for (int t = 0; t < 2; t++) if (relido || de[t] != r8(TIMES + t)) carrega_time(t); relido = 0; }
 
@@ -112,7 +118,7 @@ void fds_tatica_guarda(int t) {
     else if (!fds_guardado_grava(arquivo(t & 1), &g, sizeof g)) fds_erro("n\xC3\xA3o deu para guardar as t\xC3\xA1ticas");
     if (de[0] == de[1]) memcpy(ta[!(t & 1)], ta[t & 1], sizeof ta[0]);
 }
-void fds_tatica_original(int t, int k) { do_projeto(t & 1, k, &ta[t & 1][k]); fds_tatica_guarda(t); }
+void fds_tatica_original(int t, int k) { do_projeto(r8(TIMES + (t & 1)), k, &ta[t & 1][k]); fds_tatica_guarda(t); }
 void fds_tatica_solta(int t) {      /* trocou a formação na escalação: vale ela, até o fim da partida, e as prontas se encaixam de novo */
     confere(); ta[t & 1][0].forma = -1; ta[t & 1][0].tem = 0;
     for (int k = 1; k < 9; k++) if (ta[t & 1][k].forma >= 0 && !ta[t & 1][k].mexida) ta[t & 1][k].tem = 0;

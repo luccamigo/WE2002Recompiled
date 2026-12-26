@@ -83,6 +83,8 @@ psxrecomp_add_game_runtime(psx-runtime
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/faixa.c"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/estatisticas.c"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/historico.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/comissao.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/assistente.c"
 )
 
 # MSVC: enable C11 atomics for the runtime sources that include <stdatomic.h>

@@ -121,6 +121,9 @@ int cm_pode(const Jogador *j);
 int cm_forca(const Mundo *m, int clube);                                /* média dos titulares, 0..99 */
 void cm_escala(Mundo *m, int clube, int auto_);                         /* preenche esc[]; auto_ 0 respeita a escolha do usuário */
 int cm_encaixe(int pos, int quer);                                      /* quanto rende fora da posição, em % */
+void cm_posicoes(const Clube *c, uint8_t p[11]);                        /* posição de cada um dos onze lugares da formação dele */
+double cm_rende(const Jogador *j, int quer);                             /* nível de hoje nesse lugar, com cansaço e moral */
+int cm_vende(const Mundo *m, int jog);                                  /* 0 = o clube ficaria sem ninguém para a posição */
 int cm_janela(const Mundo *m, int dia);
 int cm_proximo(const Mundo *m, int clube);                              /* próximo jogo deste clube, ou -1 */
 void cm_data(const Mundo *m, int dia, int *d, int *mes, int *ano, int *semana);

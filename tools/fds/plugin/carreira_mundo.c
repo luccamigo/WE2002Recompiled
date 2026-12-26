@@ -105,6 +105,7 @@ static void posicoes(const Clube *c, uint8_t p[11]) {
     if (c->tatica && c->tatica <= cfg.nforma) { for (int i = 0; i < 10; i++) p[i + 1] = (uint8_t)posicao_de(cfg.forma[c->tatica - 1].papel[i]); }
     else memcpy(p, c->pos11, 11);
 }
+void cm_posicoes(const Clube *c, uint8_t p[11]) { posicoes(c, p); }
 static double rende(const Jogador *j, int quer) { return j->nivel / 10.0 * cm_encaixe(j->pos, quer) / 100 * (.72 + .28 * j->fisico / 100.0) * (1 + (j->moral - 60) * .0008 * CV(efeito_moral) / 100); }
 void cm_escala(Mundo *m, int k, int auto_) {
     Clube *c = &m->c[k]; int16_t e[120]; int n = cm_elenco(m, k, e); uint8_t p[11], usado[120] = { 0 }; int16_t out[ESC];
@@ -125,6 +126,7 @@ void cm_escala(Mundo *m, int k, int auto_) {
     memcpy(c->esc, out, sizeof out);
     if (USU(m, k)) for (int i = 0; i < ESC; i++) m->minha[i] = out[i];
 }
+double cm_rende(const Jogador *j, int quer) { return rende(j, quer); }
 static void setores(const Mundo *m, int k, double *at, double *de) {
     static const double A[8] = { 0, .1, .25, .35, .7, 1, 1.25, 1.05 }, D[8] = { 1.4, 1.1, .85, .8, .5, .25, .1, .15 };
     const Clube *c = &m->c[k]; uint8_t p[11]; double sa = 0, sd = 0, wa = 0, wd = 0; posicoes(c, p);
@@ -591,6 +593,7 @@ static int segura(const Mundo *m, int i) {                              /* nenhu
     int c = m->j[i].clube, g = 0; if (c < 0) return 0; if (cm_elenco(m, c, NULL) <= ESC) return 1; if (m->j[i].pos) return 0;
     for (int k = 0; k < m->nj; k++) g += m->j[k].vive && m->j[k].clube == c && !m->j[k].pos; return g <= 2;
 }
+int cm_vende(const Mundo *m, int i) { return !segura(m, i); }
 int cm_compra(Mundo *m, int i, int valor, int salario, int anos, char *r, int cap) {
     Jogador *j = &m->j[i]; int c = m->usuario, q = cm_pedido(m, i), s, livre = j->clube == LIVRE; char b[32];
 #define DIZ(...) return snprintf(r, (size_t)cap, __VA_ARGS__), 0

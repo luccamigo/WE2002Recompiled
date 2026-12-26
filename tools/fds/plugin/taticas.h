@@ -19,6 +19,7 @@ typedef struct { int vale, time, qual; uint32_t quando; } FdsTaticaAviso;
 extern const FdsTaticaCampo fds_tatica_campo[TA_CAMPOS];
 extern const uint8_t fds_tatica_seta[9];        /* 1 cima, 2 direita, 4 baixo, 8 esquerda */
 FdsTatica *fds_tatica(int t, int k);
+void fds_tatica_nomes(int vaga, char nome[9][28]);
 int fds_tatica_ativa(int t);
 void fds_tatica_atalho(int t, int setas);
 void fds_tatica_guarda(int t);
