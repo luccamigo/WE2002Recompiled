@@ -143,6 +143,10 @@ int fds_camera_giro(void);
 int fds_camera_de_fora(void);              /* cameras.c: quanto a vista está girada, em 1/256 de volta */
 int fds_dribla(CPUState *cpu, uint32_t ficha);   /* dribles.c: 1 = o passo deste jogador já foi feito */
 int fds_fifa(void);                     /* comandos.c: os botões do projeto são os novos */
+int fds_driblando(int id);
+int fds_fino(int c, int volta);
+int fds_pressa(uint32_t p, int c, int n);
+int fds_camera_cru(int c);
 void fds_passe_carrega(uint32_t ficha, int controle);  /* X segurado: guarda o passe até soltar; mexe nos botões, quem chama devolve */
 int fds_passe_pct(uint32_t p);
 void fds_orienta(uint32_t p);

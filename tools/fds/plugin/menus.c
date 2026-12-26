@@ -142,6 +142,7 @@ static int nome_time(int t, char *o, int cap) {
 }
 int fds_nome_time(int t, char *o, int cap) { return nome_time(t, o, cap); }
 static const char *monta(const char *s, char *o, int cap) {
+    if (r8(TEMPO) && r8(TEMPO) < 4 && !strcmp(s, "Intervalo") && fds_nativo()) s = r8(TEMPO) == 2 ? "Intervalo da prorroga\xC3\xA7\xC3\xA3o" : r8(TEMPO) == 1 ? "Fim do tempo normal" : "Fim da prorroga\xC3\xA7\xC3\xA3o";
     int n = 0;
     while (*s && n < cap - 1) {
         const char *f;

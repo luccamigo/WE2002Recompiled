@@ -334,6 +334,7 @@ static void quadro(void) {              /* reconhece o gesto de cada controle e 
 }
 
 /* ---- ensaio ---- "analogico ..." move um analógico direito virtual; "drible N [espelhado]" manda o dono da bola fazer; "gesto N [espelhado]" faz o gesto dele no controle 1; "cena distancia lado" põe quem está no controle 1 (ou, sem ninguém, o dono da bola) sozinho no meio do campo, com um marcador à frente */
+int fds_driblando(int id) { return id < 23 && ativo[id].d; }
 static int comando(const char *a, char *r, int cap) {
     int v[3] = { 0, 0, 0 };
     if (!strcmp(a, "dribles")) {

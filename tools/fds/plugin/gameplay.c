@@ -222,19 +222,22 @@ static int passo(CPUState *cpu) {       /* um passo de um jogador: aqui dentro e
 
 /* O passo inteiro, na cadência que o módulo de animações pede: animação, deslocamento e regras andam juntos. */
 static int age(CPUState *cpu) {
-    static uint16_t guardado[23]; uint32_t p = cpu->gpr[4], g[4], ra = cpu->gpr[31], c; int id = r8(p + J_ID), n, a0, f0, era, segurado;
+    static uint16_t guardado[23]; uint32_t p = cpu->gpr[4], g[4], ra = cpu->gpr[31], c; int id = r8(p + J_ID), n, a0, f0, era, segurado, fino = -1;
     if (id > 22) return 0;
     n = fds_ritmo(p); a0 = r16(p + J_ANIM); f0 = r8(p + J_QUADRO); memcpy(g, &cpu->gpr[4], sizeof g);
     c = r8(p + J_CTRL) < 4 && !r8(p + 0x334) ? 0x80075840u + 8u * r8(p + J_CTRL) : 0; era = c ? r16(c) : 0; segurado = c ? r16(c - 4) : 0;       /* quem joga: a rotina copia os botões daqui */
     if (!n) { guardado[id] |= era; return 1; }      /* o botão apertado espera o próximo passo */
     if (c && guardado[id]) w16(c, era | guardado[id]);
     guardado[id] = 0;
+    if (c && fds_fifa()) fino = fds_fino(r8(p + J_CTRL), -1);     /* daqui até o fim do passo, a direção é a do analógico, não a das oito setas */
     if (c && fds_fifa()) fds_passe_carrega(p, r8(p + J_CTRL));
+    if (c && fds_fifa()) n = fds_pressa(p, r8(p + J_CTRL), n);
     for (int i = 0; i < n; i++) {
         if (i) { memcpy(&cpu->gpr[4], g, sizeof g); cpu->gpr[31] = ra; if (c) w16(c, 0); }
         if (!passo(cpu)) func_override_call_original(cpu);
         fds_momentos(cpu, p, a0, f0); a0 = r16(p + J_ANIM); f0 = r8(p + J_QUADRO);
     }
+    if (fino >= 0) fds_fino(0, fino);
     if (c) { w16(c, era); w16(c - 4, segurado); }
     return 1;
 }

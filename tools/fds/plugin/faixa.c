@@ -44,7 +44,7 @@ static const struct { const char *en, *pt; } LETREIRO[] = {
 };
 #define LETREIROS (int)(sizeof LETREIRO / sizeof *LETREIRO)
 static int let_qual = -1; static uint32_t let_q; static float al; static char let_txt[24];
-static uint32_t viu_multa, viu_troca, troca0;
+static uint32_t viu_multa, viu_troca, troca0, viu_ordem, viu_cobra; static uint8_t marca[2][5];      /* cobranças da série: 0 falta bater, 1 entrou, 2 perdeu */
 static char letra(uint32_t uv) {
     static const uint16_t onde[16] = { 0x0050, 0x00D0, 0x11B8, 0x114E, 0x1194, 0x0000, 0x2222, 0x00C0, 0x009A, 0x0078, 0x1126, 0x0028, 0x1100, 0x1170, 0x2200, 0x2248 };
     for (int i = 0; i < 16; i++) if (onde[i] == (uv & 0xFFFF)) return "ACDEFGHIKLNORSTW"[i];
@@ -58,6 +58,20 @@ static void letreiro(const uint32_t *a, const char *t, int n) {
     for (int k = 0; k < LETREIROS; k++) { if (!strcmp(LETREIRO[k].en, f)) { let_qual = k; let_q = fds_quadro(); parte = 1; } else if (strstr(LETREIRO[k].en, f)) parte = 1; }
     if (parte) for (int i = 0; i < n; i++) apaga(a[i]);
 }
+/* a disputa por pênaltis: a lista de quem bate e, depois, a ficha do cobrador com as bolas de cada série */
+#define EM_PENALTIS (r8(TEMPO) == 4 && (r8(SUBFASE) == 8 || r8(SUBFASE) == 10))
+static struct { uint32_t a[400]; int n, ordem, cobra, ym, nm; struct { int x, y, v; } m[10]; } pen;
+static void penalti(uint32_t a, uint32_t b, uint32_t q, uint32_t u, int x, int y) {
+    const uint32_t f = u & 0xFFFF; int e = 0;
+    if (b == 0x7CCB && q == 0x00100060u && f == 0x2880) pen.ordem = 1;
+    if (b == 0x7CC7 && q == 0x00080038u && y >= 60) pen.cobra = 1;
+    if (q == 0x00080018u && y >= 60 && x == 102 && f == 0x6200) { pen.ym = y; e = 1; }
+    if (q == 0x00080018u && y >= 60 && x >= 129 && (f == 0xC0C8 || f == 0xC0E0)) { if (pen.nm < 10) { pen.m[pen.nm].x = x; pen.m[pen.nm].y = y; pen.m[pen.nm++].v = b == 0x7C00 ? 0 : f == 0xC0C8 ? 1 : 2; } e = 1; }
+    if (b == 0x7C02 || b == 0x7CCB || b == 0x7CCD || b == 0x7CC9 || b == 0x7C41 || b == 0x7D49 || b == 0x7C4E || b == 0x7C49 || b == 0x7C40) e = 1;      /* a lista */
+    if (b == 0x7C00 && q == 0x000E000Au) e = 1;
+    if (y >= 60 && (b == 0x7CC7 || b == 0x7C8F || b == 0x7C8E || (x == 102 && f == 0x6218) || (b == 0x7C00 && q == 0x00080008u && f >> 8 == 0x58))) e = 1;      /* a ficha */
+    if (e && y > -100 && pen.n < 400) pen.a[pen.n++] = a;
+}
 /* o jogo guarda os lados pelo campo, e eles trocam a cada tempo; a placa fica sempre do lado do time no placar */
 static int time_do(int l) { return r8(fds_jog(l ? 12 : 1) + J_TIME) & 1; }
 static void mede_forca(int l, int w) {
@@ -70,7 +84,7 @@ static void mede_forca(int l, int w) {
 void fds_faixa_lista(uint32_t ot) {
     static struct { uint32_t a; int g; } s[160]; int n = 0, placa[2] = { 0, 0 }, barra[2] = { 0, 0 }, quadro_ = 0, sobe = 0, nl = 0, nfi = 0, temf = 0, ntr = 0, temt = 0; uint32_t la[24], fi[64], tr[64]; char lt[24]; const int gol = r8(SUBFASE) == 7 || r8(SUBFASE) == 11;
     if (!ligada || !tela_viva() || !fds_partida() || r8(FASE) != 6) return;
-    radar.n = 0;
+    radar.n = 0; pen.n = pen.ordem = pen.cobra = pen.nm = 0; pen.ym = -1;
     for (int i = 0; i < 20000; i++) {
         const uint32_t t = le(ot), m = t >> 24, a = ot + 4;
         for (uint32_t k = 0; k + 3 <= m;) {
@@ -80,6 +94,7 @@ void fds_faixa_lista(uint32_t ot) {
             if (sobe && c >> 26 == 0x60 >> 2 && (int16_t)(le(a + 4 * k + 4) >> 16) < -88) { apaga_n(a + 4 * k, 3); k += 3; continue; }      /* o "1ºT" é feito de retângulos */
             if (c >> 26 != 0x64 >> 2 || k + 4 > m) break;
             p = le(a + 4 * k + 4); u = le(a + 4 * k + 8); q = le(a + 4 * k + 12); b = u >> 16; x = (int16_t)p; y = (int16_t)(p >> 16); if (conta) ve(b, q, u, x, y);
+            if (EM_PENALTIS && y > -100) { penalti(a + 4 * k, b, q, u, x, y); k += 4; continue; }
             if (b == 0x7CCA && q >> 16 == 17 && letra(u)) { if (nl < 24) { la[nl] = a + 4 * k; lt[nl++] = letra(u); } k += 4; continue; }
             if (gol && y < -70 && q == 0x00100050u && (u & 0xFFFF) == 0x98B0) { apaga(a + 4 * k); k += 4; continue; }      /* "Replay": o placar do projeto já diz */
             if (gol && y < -70 && (q == 0x001C0040u || b == 0x7CC4 || b == 0x7C02)) { apaga(a + 4 * k); k += 4; continue; }      /* o placar antigo da festa */
@@ -112,6 +127,11 @@ void fds_faixa_lista(uint32_t ot) {
     for (int i = 0; i < n; i++) if (s[i].g == 3 ? quadro_ : placa[s[i].g - 1]) apaga(s[i].a);
     if (temf) { for (int i = 0; i < nfi; i++) apaga(fi[i]); viu_multa = fds_quadro(); }
     if (temt) { for (int i = 0; i < ntr; i++) apaga(tr[i]); if (!viu_troca || fds_quadro() - viu_troca > 60) troca0 = fds_quadro(); viu_troca = fds_quadro(); }
+    if (pen.ordem || pen.cobra) {
+        for (int i = 0; i < pen.n; i++) apaga(pen.a[i]);
+        if (pen.ordem) viu_ordem = fds_quadro(); else viu_cobra = fds_quadro();
+        if (pen.cobra && pen.ym >= 0) { memset(marca, 0, sizeof marca); for (int i = 0; i < pen.nm; i++) { const int k = (pen.m[i].x - 129) / 21; if (k >= 0 && k < 5) marca[pen.m[i].y > pen.ym + 7][k] = (uint8_t)pen.m[i].v; } }
+    }
     letreiro(la, lt, nl);
     for (int l = 0; l < 2; l++) if (placa[l] == 1) { viu_placa[time_do(l)] = fds_quadro(); if (barra[l]) mede_forca(l, barra[l]); }
     if (quadro_) {
@@ -291,11 +311,60 @@ static void d_trocas(void) {
         y[l] += 96;
     }
 }
+/* quem bate os pênaltis: o jogo guarda a ordem e o cursor de cada controle; aqui só muda o desenho */
+#define ORDEM 0x8007B868u               /* 23 bytes por lado: os 11 primeiros são a ordem, de 1 a 11 dentro do próprio time */
+#define ESCOLHA 0x8014D558u             /* 7 bytes por lado: cursor, marcou, -, marcado, primeira linha, última, pronto */
+static float ao, ac;
+static const char *sigla(int l) {
+    static char b[2][8]; const int t = r8(TIMES + (uint32_t)l); const FdsClube *c = fds_clube(t); char n[64] = "";
+    if (c->sec && c->sigla[0]) snprintf(b[l], 8, "%s", c->sigla);
+    else { fds_nome_time(t, n, sizeof n); sem_acento(n, b[l], 4); }
+    return b[l];
+}
+static void d_ordem(void) {
+    const float X = 180, Y = 84, L = 920, A = 568, C = 430;
+    tela_ret(X, Y, L, A, 0xF4F5F1FFu, 0xF4F5F1FFu, 0, 0, 0); cx(X, Y, L, 56, TINTA); tela_texto(1, 28, X + 24, Y + 13, BRANCO, "P\xC3\xAAnaltis: ordem das cobran\xC3\xA7" "as");
+    for (int l = 0; l < 2; l++) {
+        const float x = X + 20 + (C + 20) * (float)l; char nome[64], pos[8], t[8]; int num, cur = -1, mar = -1, pronto = 0, meu = 0;
+        for (int c = 0; c < 4; c++) if (r8(0x800758DDu + (uint32_t)c) == l) {
+            const uint32_t e = ESCOLHA + 7u * (uint32_t)l; meu = 1; cur = r8(e); if (r8(e + 1)) mar = r8(e + 3); if (r8(e + 6)) pronto = 1;
+        }
+        fds_nome_time(r8(TIMES + (uint32_t)l), nome, sizeof nome); tela_ret(x, Y + 68, 8, 28, kit[l], kit[l], 0, 1, 0x15181C50u); tela_texto(1, 23, x + 16, Y + 71, TINTA, nome);
+        { const char *s = pronto ? "Pronto" : meu ? "Voc\xC3\xAA" : ""; tela_texto(1, 18, x + C - 8 - tela_largura(1, 18, s), Y + 74, pronto ? 0x1C7A45FF : CINZA, s); }
+        for (int r = 0; r < 11; r++) {
+            const float y = Y + 104 + 36 * (float)r + (r > 4 ? 10 : 0); const int id = r8(ORDEM + 23u * (uint32_t)l + (uint32_t)r) + 11 * l, s = r == cur && !pronto; const Cor k = s ? BRANCO : TINTA;
+            cx(x, y, C, 33, s ? TINTA : r == mar ? 0xFFD23FFFu : r < 5 ? BRANCO : 0xFFFFFF80u);
+            snprintf(t, sizeof t, "%d", r + 1); meio(1, 18, x + 20, y + 7, s ? 0xFFD23FFF : CINZA, t);
+            if (id < 1 || id > 22) continue;
+            quem(id, nome, pos, &num); snprintf(t, sizeof t, "%d", num); meio(1, 20, x + 62, y + 6, k, t); tela_texto(1, 20, x + 90, y + 6, k, nome);
+            if (r == mar && s) cx(x, y, 6, 33, 0xFFD23FFF);
+            if (*pos) { cx(x + C - 50, y + 6, 42, 21, cor_pos(pos)); meio(1, 15, x + C - 29, y + 9, BRANCO, pos); }
+        }
+    }
+    {
+        const float y = Y + A - 36; float x = X + 24;
+        tela_ret(x, y + 2, 18, 18, 0, 0, 9, 3, 0xC2372EFF); tela_texto(0, 20, x + 28, y, TINTA, "Marca um jogador e depois o outro para trocar"); x += 28 + tela_largura(0, 20, "Marca um jogador e depois o outro para trocar") + 36;
+        tela_ret(x, y + 2, 18, 18, 0, 0, 0, 3, 0xB0469AFF); tela_texto(0, 20, x + 28, y, TINTA, "Concluir");
+    }
+}
+static void d_cobra(void) {
+    const int id = r8(0x8007B844u); const float L = 340, x = 640 - L / 2, y = 592;
+    if (id >= 1 && id <= 22) { const int l = r8(fds_jog(id) + J_TIME) & 1; placa(l, id, -1, 636); }
+    cx(x, y, L, 92, TINTA);
+    for (int l = 0; l < 2; l++) {
+        const float yy = y + 46 * (float)l; char t[8];
+        cx(x, yy + 4, 6, 38, kit[l]); tela_texto(1, 24, x + 20, yy + 11, BRANCO, sigla(l));
+        for (int k = 0; k < 5; k++) { const int v = marca[l][k]; const float cx_ = x + 104 + 36 * (float)k; const Cor c = v == 1 ? 0x3DDC84FF : v == 2 ? 0xE2473CFF : 0; tela_ret(cx_, yy + 11, 24, 24, c, c, 12, v ? 0 : 2, 0xFFFFFF60u); if (v == 2) cx(cx_ + 6, yy + 21, 12, 4, BRANCO); }
+        snprintf(t, sizeof t, "%d", r8(0x8007570Cu + (uint32_t)l)); meio(1, 28, x + L - 28, yy + 9, 0xFFD23FFF, t);
+    }
+    cx(x + 14, y + 45.5f, L - 28, 1, 0xFFFFFF30u);
+}
 static float anda(float v, int alvo) { return alvo ? fminf(1, v + .125f) : fmaxf(0, v - .2f); }
 static int viu_agora(uint32_t q) { return q - aviso.q > 30 && ((viu_placa[0] && q - viu_placa[0] < 6) || (viu_placa[1] && q - viu_placa[1] < 6)); }       /* as placas voltaram: é a cobrança */
 int fds_faixa_ativa(void) {             /* menus.c pergunta uma vez por quadro, antes de montar a lista */
     const uint32_t q = fds_quadro(); const int pode = ligada && tela_viva() && fds_partida() && r8(FASE) == 6 && !fds_menu_aberto() && !fds_nativo_cobre();
-    if (!pode) { ap[0] = ap[1] = ar = af = al = av = at = 0; return 0; }
+    if (!pode) { ap[0] = ap[1] = ar = af = al = av = at = ao = ac = 0; return 0; }
+    ao = anda(ao, viu_ordem && q - viu_ordem < 4); ac = anda(ac, viu_cobra && q - viu_cobra < 6);
     ve_trocas(); at = anda(at, tem_troca());
     for (int l = 0; l < 2; l++) ap[l] = anda(ap[l], viu_placa[l] && q - viu_placa[l] < 6);
     ar = anda(ar, viu_radar && q - viu_radar < 6);
@@ -304,7 +373,7 @@ int fds_faixa_ativa(void) {             /* menus.c pergunta uma vez por quadro, 
     if (aviso.cartao && !aviso.mostra && viu_multa && q - viu_multa < 6) {      /* o juiz mostra o cartão: sai a falta, entra ele */
         if (av > 0) av = fmaxf(0, av - .2f); else { aviso.mostra = 1; aviso.q = q; }
     } else av = anda(av, aviso.q && (q - aviso.q < (aviso.mostra ? 100u : 160u) || (aviso.mostra && q - viu_multa < 6)) && !viu_agora(q) && (av > 0 || (ap[0] <= 0 && ap[1] <= 0 && ar <= 0)));
-    return av > 0 || at > 0 || ap[0] > 0 || ap[1] > 0 || ar > 0 || af > 0 || al > 0;
+    return ao > 0 || ac > 0 || av > 0 || at > 0 || ap[0] > 0 || ap[1] > 0 || ar > 0 || af > 0 || al > 0;
 }
 void fds_faixa_desenha(void) {
     cores();
@@ -320,6 +389,8 @@ void fds_faixa_desenha(void) {
         tela_muda(-40 * (1 - al) * (1 - al), 0, 1, al);
         cx(x, y, w, 66, TINTA); cx(x, y, 8, 66, 0xFFD23FFF); tela_texto(1, 40, x + 40, y + 11, BRANCO, t);
     }
+    if (ao > 0) { tela_muda(0, 0, 1, ao); d_ordem(); }
+    else if (ac > 0) { tela_muda(0, 60 * (1 - ac) * (1 - ac), 1, ac); d_cobra(); }
     if (at > 0) { tela_muda(0, -40 * (1 - at) * (1 - at), 1, at); d_trocas(); }
     if (av > 0) { tela_muda(0, 60 * (1 - av) * (1 - av), 1, av); d_aviso(); }
     if (af > 0) {                       /* quem marcou, no lugar da ficha antiga */
@@ -329,7 +400,7 @@ void fds_faixa_desenha(void) {
     tela_muda(0, 0, 1, 1);
 }
 static void quadro(void) { if (kit_q && !fds_partida()) { kit_q = 0; cpu_id[0] = cpu_id[1] = 0; campo_[0] = campo_[1] = 0; ntroca = 0; memset(carga, 0, sizeof carga); } }
-static void zera(void) { ap[0] = ap[1] = ar = af = al = av = at = 0; campo_[0] = campo_[1] = 0; ntroca = 0; viu_troca = troca0 = 0; aviso.q = viu_multa = 0; let_qual = -1; let_q = 0; viu_ficha = 0; viu_placa[0] = viu_placa[1] = viu_radar = kit_q = 0; cpu_id[0] = cpu_id[1] = 0; memset(carga, 0, sizeof carga); radar.n = 0; }
+static void zera(void) { ao = ac = 0; viu_ordem = viu_cobra = 0; memset(marca, 0, sizeof marca); ap[0] = ap[1] = ar = af = al = av = at = 0; campo_[0] = campo_[1] = 0; ntroca = 0; viu_troca = troca0 = 0; aviso.q = viu_multa = 0; let_qual = -1; let_q = 0; viu_ficha = 0; viu_placa[0] = viu_placa[1] = viu_radar = kit_q = 0; cpu_id[0] = cpu_id[1] = 0; memset(carga, 0, sizeof carga); radar.n = 0; }
 static void carrega(void) { ligada = fds_ligado && fds_num(fds_acha("telas", 0), "faixa", 0); if (ligada) tela_liga(); zera(); }
 static int comando(const char *a, char *r, int cap) {
     if (!strcmp(a, "faixa 0") || !strcmp(a, "faixa 1")) ligada = a[6] == '1';    /* compara com o desenho original */

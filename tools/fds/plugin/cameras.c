@@ -166,7 +166,8 @@ static int controle(CPUState *cpu) {    /* leitura de um controle: (porta, dados
     }
     return 1;
 }
-int fds_camera_de_fora(void) { return atual && lente; }      /* câmera do projeto filmando: nada entre ela e o campo */
+int fds_camera_cru(int c) { return cru[c] >> 12; }       /* as setas como a mão apertou, sem o giro da câmera */
+int fds_camera_de_fora(void) { return (atual && lente) || (fds_nativo() && r8(TEMPO) == 4 && r8(SUBFASE) == 8); }      /* câmera do projeto filmando, ou o jogo na disputa por pênaltis: nada entre ela e o campo */
 int fds_camera_atual(void) { return atual; }
 int fds_camera_quantas(void) { return ncam; }
 const char *fds_camera_nome(int n) { return n > 0 && n <= ncam ? cam[n - 1].titulo : "C\xC3\xA2mera original do jogo"; }
