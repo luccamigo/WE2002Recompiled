@@ -85,6 +85,10 @@ psxrecomp_add_game_runtime(psx-runtime
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/historico.c"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/comissao.c"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/assistente.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/motor_plano.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/motor_decide.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/motor_jogo.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/fds/plugin/motor_ia.c"
 )
 
 # MSVC: enable C11 atomics for the runtime sources that include <stdatomic.h>

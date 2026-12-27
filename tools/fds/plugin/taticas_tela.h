@@ -86,12 +86,14 @@ static void d_tatica(void) {
         : ta_n == N_OPCAO ? "V Ordem|O Escolher|X Voltar" : ta_pag == 2 ? "V Jogador|H Com ou sem a bola|O Escolher a ordem|L Outra p\xC3\xA1gina|X Pronto"
         : ta_pag == 1 ? "V Linha|H Mudar|L Outra p\xC3\xA1gina|X Pronto" : "V Linha|H Mudar|O Escolher|L Outra p\xC3\xA1gina|X Pronto");
 }
+#include "motor_tela.h"
 static void ta_muda(FdsTatica *k) { k->mexida = 1; ta_mudou = 1; }
 static void ta_abre_forma(FdsTatica *k) {       /* parte dos lugares de agora */
     for (int f = 0; f < 2; f++) if (!(k->tem >> f & 1)) { for (int i = 0; i < 10; i++) { int x, y; ta_casa(k, f, i, &x, &y); k->d[f][i * 2] = (uint8_t)x; k->d[f][i * 2 + 1] = (uint8_t)y; } k->tem |= (uint8_t)(1 << f); }
 }
 static void ta_trata(uint32_t b, int dx, int dy) {
     FdsTatica *k = ta_(); const int linhas[3] = { 4, 8, 10 };
+    if (fds_motor_versao()) { mt_trata(b, dx, dy); return; }
     if (ta_n == N_LISTA) {
         if (b & B_X) { fds_som(0x505); T = ta_volta; }
         else if (b & B_O) { ta_n = N_PAINEL; ta_lin = 0; fds_som(0x504); }
@@ -138,7 +140,7 @@ static void ta_trata(uint32_t b, int dx, int dy) {
         }
     }
 }
-static void ta_abre(int l) { es_l = l; ta_volta = T == ESCALA ? ESCALA : FECHADA; ta_k = fds_tatica_ativa(l); ta_n = ta_pag = ta_lin = ta_j = ta_pega = ta_mudou = 0; ta_f = 1; abre(TATICA); }
+static void ta_abre(int l) { es_l = l; ta_volta = T == ESCALA ? ESCALA : FECHADA; ta_k = fds_tatica_ativa(l); ta_n = ta_pag = ta_lin = ta_j = ta_pega = ta_mudou = 0; ta_f = 1; mt_abre(); abre(TATICA); }
 void fds_frente_taticas(void) { if ((fds_partida() || fds_nativo_antes()) && fds_fifa()) ta_abre(es_meu(0) ? 0 : 1); }
 /* na partida, por dois segundos e meio: qual tática entrou */
 int fds_frente_aviso(void) {
@@ -146,7 +148,7 @@ int fds_frente_aviso(void) {
     if (!a) return 0;
     q = fds_quadro() - a->quando; e = q < 10 ? (float)q / 10 : q > 138 ? (float)(150 - q) / 12 : 1;
     tela_muda(0, (1 - e) * 24 - 74, 1, e); cx(48, 588, 392, 68, TINTA); cx(48, 588, 6, 68, cor_time(t, 0)); escudo(t, 66, 598, 48);
-    te(0, 16, 126, 597, 0xFFFFFFB0, "T\xC3\xA1tica"); te(1, 24, 126, 617, BRANCO, cabe(1, 24, a->qual ? fds_tatica(a->time, a->qual)->nome : "Inicial", 250));
+    te(0, 16, 126, 597, 0xFFFFFFB0, "T\xC3\xA1tica"); te(1, 24, 126, 617, BRANCO, cabe(1, 24, a->texto[0] ? a->texto : !a->qual ? "Inicial" : fds_motor_versao() ? fds_motor_plano(a->time, a->qual)->nome : fds_tatica(a->time, a->qual)->nome, 250));
     if (a->qual) ta_setas(396, 606, fds_tatica_seta[a->qual], BRANCO);
     tela_muda(0, 0, 1, 1); return 1;
 }

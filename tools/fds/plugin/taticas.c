@@ -6,6 +6,7 @@
  * [tatica] e [atalho]: ordens_com, ordens_sem, marca = dez números na ordem da formação */
 #include "fds.h"
 #include "taticas.h"
+#include "motor_jogo.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -89,7 +90,7 @@ static void carrega_time(int t) {
 void fds_tatica_nomes(int vaga, char nome[9][28]) {     /* sem time em campo: os nomes dos atalhos deste clube */
     uint32_t n = 0; FdsTatica x; Guardado *g = (Guardado *)fds_guardado_le(arquivo_de(vaga), &n); int ok = g && n == sizeof *g && g->versao == VERSAO;
     for (int k = 0; k < 9; k++) { do_projeto(vaga, k, &x); memcpy(nome[k], ok && g->t[k].mexida && certa(&g->t[k]) ? g->t[k].nome : x.nome, 28); }
-    free(g);
+    free(g); if (fds_motor_versao()) fds_motor_nomes(vaga, nome);
 }
 static void confere(void) { for (int t = 0; t < 2; t++) if (relido || de[t] != r8(TIMES + t)) carrega_time(t); relido = 0; }
 
@@ -112,24 +113,31 @@ FdsTatica *fds_tatica(int t, int k) {
 }
 int fds_tatica_ativa(int t) { return ativa[t & 1]; }
 void fds_tatica_guarda(int t) {
-    Guardado g = { VERSAO }; int algum = 0;
+    Guardado g = { VERSAO }; int algum = 0; const int cpu = r8(0x800758E9u + (uint32_t)(t & 1)) == 0xFF, outro = r8(0x800758E9u + (uint32_t)!(t & 1)) == 0xFF;
+    if (de[0] == de[1] && cpu && !outro) return;       /* clube contra ele mesmo: o arquivo é o de quem joga */
     memcpy(g.t, ta[t & 1], sizeof g.t); for (int k = 0; k < 9; k++) algum |= g.t[k].mexida;
     if (!algum) fds_guardado_apaga(arquivo(t & 1));
     else if (!fds_guardado_grava(arquivo(t & 1), &g, sizeof g)) fds_erro("n\xC3\xA3o deu para guardar as t\xC3\xA1ticas");
-    if (de[0] == de[1]) memcpy(ta[!(t & 1)], ta[t & 1], sizeof ta[0]);
+    if (de[0] == de[1] && cpu == outro) memcpy(ta[!(t & 1)], ta[t & 1], sizeof ta[0]);
 }
 void fds_tatica_original(int t, int k) { do_projeto(r8(TIMES + (t & 1)), k, &ta[t & 1][k]); fds_tatica_guarda(t); }
 void fds_tatica_solta(int t) {      /* trocou a formação na escalação: vale ela, até o fim da partida, e as prontas se encaixam de novo */
     confere(); ta[t & 1][0].forma = -1; ta[t & 1][0].tem = 0;
     for (int k = 1; k < 9; k++) if (ta[t & 1][k].forma >= 0 && !ta[t & 1][k].mexida) ta[t & 1][k].tem = 0;
+    if (fds_motor_versao()) fds_motor_formacao(t);
 }
 void fds_tatica_atalho(int t, int setas) {      /* o mesmo atalho de novo volta para a inicial */
     int k = 8; while (k && fds_tatica_seta[k] != setas) k--;
     if (!k) return;
-    confere(); t &= 1; ativa[t] = ativa[t] == k ? 0 : k;
-    aviso.time = t; aviso.qual = ativa[t]; aviso.quando = fds_quadro(); aviso.vale = 1;
+    t &= 1; if (fds_motor_versao() && fds_motor_atalho(t, k)) return;
+    fds_tatica_poe(t, ativa[t] == k ? 0 : k, 1);
+}
+void fds_tatica_poe(int t, int k, int avisa) {
+    confere(); t &= 1; ativa[t] = k;
+    if (avisa) { aviso.time = t; aviso.qual = k; aviso.quando = fds_quadro(); aviso.vale = 1; aviso.texto[0] = 0; }
     fds_evento("tatica", "\"time\":%d,\"atalho\":%d", t, ativa[t]);
 }
+void fds_tatica_diz(int t, int k, const char *s) { aviso.time = t & 1; aviso.qual = k; aviso.quando = fds_quadro(); aviso.vale = 1; snprintf(aviso.texto, sizeof aviso.texto, "%s", s); }
 const FdsTaticaAviso *fds_tatica_aviso(void) { return aviso.vale && fds_quadro() - aviso.quando < 150 ? &aviso : NULL; }
 
 /* ---- ordens de cada um ---- x para o gol deles, em unidades do jogo (260 = 1 m); c: 0 sem a bola, 1 com ela */

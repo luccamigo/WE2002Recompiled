@@ -85,7 +85,7 @@ static int vale(const Estado *e, uint32_t p, int a, int *sorte) {
     if (e->quem && (id == 1 || id == 12) != (e->quem == 1)) return 0;
     if (e->bola && (r8(DONO) == id) != (e->bola == 1)) return 0;
     if (e->placar) { d = r8(GOLS + time) - r8(GOLS + (time ^ 1)); if (e->placar != (d > 0 ? 1 : d ? 3 : 2)) return 0; }
-    if (e->fol0 > 0 || e->fol1 < 100) { int m = r32(0x800625E8u + (uint32_t)(time * 23 + vaga) * 4); if (id > 22 || fora(m > 0 ? (int)((int64_t)r32(p + J_FOLEGO) * 100 / m) : 100, e->fol0, e->fol1)) return 0; }
+    if (e->fol0 > 0 || e->fol1 < 100) { int m = fds_folego_max(time, vaga); if (id > 22 || fora(m > 0 ? (int)((int64_t)r32(p + J_FOLEGO) * 100 / m) : 100, e->fol0, e->fol1)) return 0; }
     if (e->vel0 > 0 || e->vel1 < 200) { int m = r8(p + 0x34D); if (fora(m ? r32(p + J_VEL) * 100 / m : 0, e->vel0, e->vel1)) return 0; }
     if (fora(minuto(), e->min0, e->min1)) return 0;
     if (e->chance < 100 && (*sorte -= e->chance) >= 0) return 0;      /* um sorteio por animação: chances 30 e 30 somam 60 */

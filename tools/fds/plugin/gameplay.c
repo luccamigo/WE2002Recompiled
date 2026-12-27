@@ -2,6 +2,7 @@
 #include "fds.h"
 #include "historico.h"
 #include "taticas.h"
+#include "motor_jogo.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -233,6 +234,7 @@ static int age(CPUState *cpu) {
     if (c && fds_fifa()) fino = fds_fino(r8(p + J_CTRL), -1);     /* daqui até o fim do passo, a direção é a do analógico, não a das oito setas */
     if (c && fds_fifa()) fds_passe_carrega(p, r8(p + J_CTRL));
     if (c && fds_fifa()) n = fds_pressa(p, r8(p + J_CTRL), n);
+    const int ajuda = c ? -1 : fds_motor_dificuldade(p), dif = r8(0x8007B8A5u); if (ajuda >= 0) w8(0x8007B8A5u, ajuda);   /* companheiro de quem joga: segue a ajuda escolhida, não a dificuldade do adversário */
     for (int i = 0; i < n; i++) {
         if (i) { memcpy(&cpu->gpr[4], g, sizeof g); cpu->gpr[31] = ra; if (c) w16(c, 0); }
         { int x = r16(p + J_X), z = r16(p + J_Z), apressado = i && fds_fifa();
@@ -240,6 +242,7 @@ static int age(CPUState *cpu) {
           if (apressado) { w16(p + J_X, (uint16_t)x); w16(p + J_Z, (uint16_t)z); } }     /* o passo a mais adianta o gesto, não o corpo: andar dois passos num quadro parece teleporte */
         fds_momentos(cpu, p, a0, f0); a0 = r16(p + J_ANIM); f0 = r8(p + J_QUADRO);
     }
+    if (ajuda >= 0) w8(0x8007B8A5u, dif);
     if (c && fds_fifa()) fds_cedo_volta();
     if (fino >= 0) fds_fino(0, fino);
     if (c) { w16(c, era); w16(c - 4, segurado); }
@@ -426,6 +429,7 @@ static void lugar(CPUState *cpu, int t, int i, int f, int *x, int *z) {
 }
 static int posto(CPUState *cpu) {       /* (jogador, &x, &z): lugar dele na formação para a bola de agora */
     uint32_t p = cpu->gpr[4], px = cpu->gpr[5], pz = cpu->gpr[6]; int funcao = r8(p + 0x325), frente = r8(p + J_LADO) ? -1 : 1, x, z, m, t = r8(p + J_TIME) & 1;
+    if (fds_motor_posto(p, &x, &z)) { w16(px, x); w16(pz, z); return 1; }
     const int *w = vt[t], id = r8(p + J_ID), formas = (forma_[t].tem[0] || forma_[t].tem[1]) && !goleiro(p) && id > 1 && id < 23 && r8(SUBFASE) == 1,
         ordens = r8(SUBFASE) == 1 && (fds_tatica_ordem(p, 0) || fds_tatica_ordem(p, 1));
     if (!w[LINHA] && !w[AVANCO] && w[LARG] == 100 && w[COMPACTO] == 100 && !formas && !ordens && !fds_nota(p, N_COORDENA)) return 0;
@@ -465,7 +469,7 @@ static void escolhe_pressao(void) {
     int dono = r8(DONO), lado, d[23]; uint32_t b;
     aperta = 0;
     int quantos;
-    if (r8(SUBFASE) != 1 || dono < 1 || dono > 22) return;
+    if (fds_motor_on() || r8(SUBFASE) != 1 || dono < 1 || dono > 22) return;
     b = fds_jog(dono); lado = r8(b + J_LADO); quantos = vt[(r8(b + J_TIME) & 1) ^ 1][PRESSAO];
     for (int i = 1; i < 23; i++) {
         uint32_t p = fds_jog(i); int dx = s16(p + J_X) - s16(b + J_X), dz = s16(p + J_Z) - s16(b + J_Z);
@@ -481,6 +485,7 @@ static void escolhe_pressao(void) {
 }
 static int pensa(CPUState *cpu) {       /* a IA de um jogador; depois dela, quem pressiona troca de destino */
     uint32_t p = cpu->gpr[4], b; int id = r8(p + J_ID), vai = id < 23 && (aperta >> id & 1), t = r8(p + J_TIME) & 1, ordem; FdsEmp e = { 0 };
+    if (fds_motor_on() && id < 23) { fds_efeito_pensa(&e, p); func_override_call_original(cpu); fds_nota_volta(&e); fds_motor_pensa(p); return 1; }
     ordem = id < 23 && r8(SUBFASE) == 1 && r8(DONO) != id ? fds_tatica_ordem(p, forma_[t].com > .5) : 0;
     if (id > 22 || (!vai && !ordem && !fds_nota(p, N_VISAO))) return 0;
     if (!vai && fds_efeito_atraso(p)) { w16(p + J_APERTA, 0); w16(p + J_SEGURA, r16(p + 0x36E)); w8(p + 0x336, 0); return 1; }     /* o que o jogo faz nos quadros em que ele não pensa */

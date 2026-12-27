@@ -9,6 +9,7 @@
 #include "historico.h"
 #include "comissao.h"
 #include "taticas.h"
+#include "motor_jogo.h"
 #include <math.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -899,7 +900,7 @@ static void assuntos_(const Relato *r, uint32_t quais, float x, float y, float w
             const ComLinha *l = &r->l[i]; const char *s = l->txt; if (l->tipo != k) continue;
             if (ant >= 0) yy += ant == k ? 4 : 14;
             if (ant != k) { if (pinta) te(1, 20, x, yy, AZUL, nome[k]); yy += 27; }
-            if (k == LN_ESTILO) { static char at[9][28]; char q[320]; static int de = -1; if (de != EU) { de = EU; fds_tatica_nomes(CL(EU)->vaga, at); } snprintf(q, sizeof q, "L2 + %s (%s): %s", com_seta(l->pos), at[l->pos < 9 ? l->pos : 0], s); yy = para_(q, x, yy, w, 0, t, BRANCO, pinta); }
+            if (k == LN_ESTILO) { static char at[9][28]; char q[320]; static int de = -1, vez = -1; if (de != EU || vez != fds_motor_nomes_vez) { de = EU; vez = fds_motor_nomes_vez; fds_tatica_nomes(CL(EU)->vaga, at); } snprintf(q, sizeof q, "L2 + %s (%s): %s", com_seta(l->pos), at[l->pos < 9 ? l->pos : 0], s); yy = para_(q, x, yy, w, 0, t, BRANCO, pinta); }
             else if (k == LN_JOGADOR) { if (pinta) { pos_(l->pos, x, yy); te(1, t, x + 56, yy, BRANCO, l->nome); } yy = para_(s, x + 56, yy + t * 1.25f, w - 56, 0, t - 1, CINZA, pinta); }
             else yy = para_(s, x, yy, w, 0, t, BRANCO, pinta);
             ant = k;

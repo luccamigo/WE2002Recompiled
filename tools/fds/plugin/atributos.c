@@ -222,7 +222,7 @@ void fds_nota_volta(FdsEmp *e) {        /* só os bits emprestados: o resto da f
 /* fôlego inicial por nível no jogo: 14000 até o 3, depois 15, 16, 18 e 21 mil; abaixo do 3 a nota também passa a contar */
 int fds_nota_cansa(uint32_t p, int gasto) {
     static const double cheio[8] = { 14, 14, 14, 14, 15, 16, 18, 21 }; const Ficha *q = de(p); double x, quer; int l;
-    if (!q || !q->tem) return gasto;
+    if (!q || !q->tem) return gasto * 100;       /* em centésimos, como a conta de baixo */
     x = q->x[N_RESISTENCIA]; l = (int)x; if (l > 6) l = 6;
     quer = x < 3 ? 14 - (3 - x) * .7 : cheio[l] + (cheio[l + 1] - cheio[l]) * (x - l);
     return (int)(gasto * 100 * cheio[le_nivel(q->base, def[N_RESISTENCIA].linha)] / quer + .5);

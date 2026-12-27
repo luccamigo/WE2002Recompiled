@@ -15,13 +15,15 @@ typedef struct {
     uint8_t tem, d[2][20];              /* bit 0 e [0] sem a bola, bit 1 e [1] com ela: x, y de cada um dos dez */
     uint8_t ordem[2][10], marca[10];    /* [0] sem a bola, [1] com ela; marca = qual dos dez deles */
 } FdsTatica;
-typedef struct { int vale, time, qual; uint32_t quando; } FdsTaticaAviso;
+typedef struct { int vale, time, qual; uint32_t quando; char texto[48]; } FdsTaticaAviso;     /* texto vazio = o nome do plano */
 extern const FdsTaticaCampo fds_tatica_campo[TA_CAMPOS];
 extern const uint8_t fds_tatica_seta[9];        /* 1 cima, 2 direita, 4 baixo, 8 esquerda */
 FdsTatica *fds_tatica(int t, int k);
 void fds_tatica_nomes(int vaga, char nome[9][28]);
 int fds_tatica_ativa(int t);
 void fds_tatica_atalho(int t, int setas);
+void fds_tatica_poe(int t, int k, int avisa);
+void fds_tatica_diz(int t, int k, const char *texto);  /* o mesmo aviso, com outro texto */
 void fds_tatica_guarda(int t);
 void fds_tatica_original(int t, int k); /* desfaz o que foi mudado no jogo */
 void fds_tatica_solta(int t);

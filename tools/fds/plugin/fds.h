@@ -58,6 +58,8 @@
 #define r8 psx_mod_read_byte
 #define r16(a) ((int16_t)psx_mod_read_half(a))
 #define r32(a) ((int32_t)psx_mod_read_word(a))
+/* fôlego cheio do jogador, calculado no começo da partida; 0x800625E8 parece isso, mas é o fôlego da última parada */
+#define fds_folego_max(t, vaga) r32(0x80063208u + (uint32_t)(t) * 0x1CC + (uint32_t)(vaga) * 20)
 #define w8 psx_mod_write_byte
 #define w16(a, v) psx_mod_write_half(a, (uint16_t)(v))
 #define w32(a, v) psx_mod_write_word(a, (uint32_t)(v))
@@ -113,7 +115,7 @@ typedef struct {
     void (*zera)(void);                 /* jogo reiniciado */
     int (*comando)(const char *arg, char *resp, int cap);      /* pedido do Studio; 0 = não é dele */
 } FdsModulo;
-extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens, fds_blocos, fds_rostos, fds_dribles, fds_cameras, fds_menus, fds_audio, fds_carreira, fds_estadios, fds_movimento, fds_clubes, fds_atributos, fds_efeitos, fds_frente, fds_comandos, fds_taticas, fds_nativo_mod, fds_faixa, fds_estatisticas, fds_historico;
+extern const FdsModulo fds_gameplay, fds_remendos, fds_imagens, fds_blocos, fds_rostos, fds_dribles, fds_cameras, fds_menus, fds_audio, fds_carreira, fds_estadios, fds_movimento, fds_clubes, fds_atributos, fds_efeitos, fds_frente, fds_comandos, fds_taticas, fds_nativo_mod, fds_faixa, fds_estatisticas, fds_historico, fds_motor_mod, fds_motor_ia_mod;
 void fds_faixa_lista(uint32_t ot);     /* faixa.c: esconde as placas e o radar do jogo nesta lista de desenho */
 int fds_faixa_ativa(void);
 void fds_faixa_falta(int id, int cartao, int penalti);      /* aviso da falta: 0 = sem cartão, 1 = amarelo, 2 = vermelho, 3 = segundo amarelo */
@@ -243,6 +245,7 @@ void fds_nativo_sai(void);
 void fds_nativo_segue(int decisao);     /* fim: 1 jogar de novo, 2 menu */
 int fds_nativo_pausa(CPUState *cpu);
 int fds_escala(int lado, int pos);      /* quem do elenco está nesta posição da lista: 0 goleiro, 1 a 10 em campo, 11 em diante no banco */
+const char *fds_elenco(int time, int i, int campo);    /* frente.c: 0 camisa, 1 posição, 2 nome do i-ésimo do elenco */
 int fds_escala_papel(int lado, int pos);
 void fds_escala_lugar(int lado, int pos, int *x, int *y);      /* x do gol para a frente, y de 0 a 104 */
 int fds_escala_pedida(int lado, int pos);

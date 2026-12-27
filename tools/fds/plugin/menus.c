@@ -410,7 +410,7 @@ static const char *celula(const Item *i, int l, int c, char *o, int cap) {
         if (numeros_(i)) { if (vaga >= 0) texto_jogo(0x80055FF8u + (uint32_t)(t * 23 + vaga) * 10u, o, cap, 10); return o; }
         if (c == 0) snprintf(o, (size_t)cap, "%d", r8(0x80064970u + (uint32_t)(lado * 23 + vaga)) + 1);
         else if (c == 1) texto_jogo(0x80055FF8u + (uint32_t)(t * 23 + vaga) * 10u, o, cap, 10);
-        else if (c == 2) for (int k = 1; k < 23; k++) { uint32_t p = fds_jog(k); if (r8(p + J_TIME) == lado && r8(p + J_VAGA) == vaga) { int m = r32(0x800625E8u + (uint32_t)(lado * 23 + vaga) * 4u); snprintf(o, (size_t)cap, "%d%%", m > 0 ? (int)((int64_t)r32(p + J_FOLEGO) * 100 / m) : 0); break; } }
+        else if (c == 2) for (int k = 1; k < 23; k++) { uint32_t p = fds_jog(k); if (r8(p + J_TIME) == lado && r8(p + J_VAGA) == vaga) { int m = fds_folego_max(lado, vaga); snprintf(o, (size_t)cap, "%d%%", m > 0 ? (int)((int64_t)r32(p + J_FOLEGO) * 100 / m) : 0); break; } }
         return o;
     }
     if (l < 0 || l >= i->nlin) return o;

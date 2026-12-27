@@ -7,6 +7,7 @@
 #include "fds.h"
 #include "tela.h"
 #include "taticas.h"
+#include "motor_jogo.h"
 #include <math.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -255,6 +256,7 @@ static const char *forma_nome(int l) {   /* quantos atrás, no meio e na frente,
     int d = 0, m = 0, a = 0; for (int i = 1; i < 11; i++) { int x, y; fds_escala_lugar(l, i, &x, &y); if (x < 17 && fds_escala_papel(l, i) < 9) d++; else if (x < 38) m++; else a++; }
     return f_("%d-%d-%d", d, m, a);
 }
+const char *fds_elenco(int t, int i, int c) { const char *s = linha_jog(t, i); return s ? campo(s, c) : ""; }
 static const char *es_nome(int t, int v) { const char *n = campo(linha_jog(t, v), 2); return *n ? n : "-"; }
 static void es_diz(const char *s) { snprintf(es_msg, sizeof es_msg, "%s", s); es_q = fds_quadro(); }
 static void d_escala(void) {
@@ -295,7 +297,7 @@ static void d_escala(void) {
 static void desenha(void) {
     const float e = (float)ani / 14, r = (1 - e) * (1 - e) * (1 - e);
     tela_liga(); tela_comeca(); tela_muda(0, 0, 1, 1);
-    if (T == ELENCO) d_elenco(); else if (T == ESCALA) d_escala(); else if (T == TATICA) d_tatica();
+    if (T == ELENCO) d_elenco(); else if (T == ESCALA) d_escala(); else if (T == TATICA) { if (fds_motor_versao()) d_motor(); else d_tatica(); }
     else if (T) {
         cx(-4000, -4000, 9280, 9000, TINTA);
         if (T == ESCOLHA || lado == 1) { tela_muda(r * 640, 0, 1, 1); meia(1, 640); }
@@ -376,18 +378,21 @@ static void trata(uint32_t b) {
 static void quadro(void) {
     uint32_t b;
     if (!T) return;
-    if ((no_menu_ != fds_no_menu() && !fds_partida()) || ((T == ESCALA || T == TATICA) && r8(FASE) != 6 && !fds_nativo_antes())) { T = FECHADA; return; }
+    if ((no_menu_ != fds_no_menu() && !fds_partida()) || ((T == ESCALA || T == TATICA) && r8(FASE) != 6 && !fds_nativo_antes())) { if (T == TATICA && fds_motor_versao()) mt_guarda(); T = FECHADA; return; }
     b = apertou; apertou = 0;
     if (segura & 0xF000) { if (++repete >= 20 && repete % 5 == 0) b |= segura & 0xF000; } else repete = 0;
     if (ani < 14) { ani++; sujo = 1; }
-    if (T == ESCALA && fds_quadro() - es_q == 200) sujo = 1;
+    if ((T == ESCALA && fds_quadro() - es_q == 200) || (T == TATICA && (motor_ia_mudou() || fds_quadro() - es_q == 240))) sujo = 1;
     if (b) trata(b);
     if (T && sujo) { sujo = 0; desenha(); }
 }
 static void zera(void) { T = FECHADA; apertou = segura = 0; }
 static int comando(const char *a, char *r, int cap) {
-    if (strcmp(a, "frente")) return 0;
+    if (strncmp(a, "frente", 6) || (a[6] && a[6] != ' ')) return 0;
+    if (!strcmp(a + 6, " taticas")) fds_frente_taticas();        /* testes: abre a tela e aperta sem controle */
+    if (!strncmp(a + 6, " aperta ", 8)) apertou |= (uint32_t)strtoul(a + 14, NULL, 0);
     if (!T) { snprintf(r, (size_t)cap, "{\"ok\":true,\"tela\":0}"); return 1; }
+    if (T == TATICA && fds_motor_versao()) { snprintf(r, (size_t)cap, "{\"ok\":true,\"tela\":%d,\"modo\":%d,\"pagina\":%d,\"dentro\":%d,\"plano\":%d,\"fase\":%d,\"linha\":\"%s\",\"msg\":\"%s\"}", T, fds_motor_modo(-1), mt_pg(), mt_e, ta_k, mt_f, mt_e == ES_NOME ? mt_nome_b : mt_diz, es_msg); return 1; }
     snprintf(r, (size_t)cap, "{\"ok\":true,\"tela\":%d,\"lado\":%d,\"linha\":%d,\"casa\":%d,\"fora\":%d,\"paises\":%d,\"ligas\":%d,\"jogador\":%d,\"pagina\":%d}", T, lado, linha_, nl ? time_de(0) : -1, nl ? time_de(1) : -1, np, nl, el_s, el_pag);
     return 1;
 }

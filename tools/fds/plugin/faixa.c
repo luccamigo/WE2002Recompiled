@@ -237,7 +237,7 @@ static void placa(int l, int id, int c, float y) {
     while (tam > 18 && tela_largura(1, tam, b) > livre) tam -= 1;
     for (int k = (int)strlen(nome); k > 1 && tela_largura(1, tam, b) > livre;) { do k--; while (k > 1 && ((uint8_t)nome[k] & 0xC0) == 0x80); snprintf(b, sizeof b, "%.*s...", k, nome); }
     nx = l ? xn - 14 - tela_largura(1, tam, b) : xb + 14; tela_texto(1, tam, nx, y + 10 + (23 - tam) / 2, TINTA, b);
-    max = r32(0x800625E8u + (uint32_t)((r8(f + J_TIME) & 1) * 23 + r8(f + J_VAGA)) * 4); pc = max > 0 ? (int)((int64_t)r32(f + J_FOLEGO) * 100 / max) : 100; if (pc > 100) pc = 100; if (pc < 0) pc = 0;
+    max = fds_folego_max(r8(f + J_TIME) & 1, r8(f + J_VAGA)); pc = max > 0 ? (int)((int64_t)r32(f + J_FOLEGO) * 100 / max) : 100; if (pc > 100) pc = 100; if (pc < 0) pc = 0;
     { const float t = L - 58, w = t * (float)pc / 100; const Cor k = pc > 55 ? 0x1C7A45FF : pc > 28 ? 0xD18B12FF : 0xC2372EFF; cx(xb, y + A - 5, t, 5, 0xCDD1C9FFu); cx(l ? xb + t - w : xb, y + A - 5, w, 5, k); }
     pc = c >= 0 ? forca(c, id, &r) : 0;
     if (r) {                            /* a força, colada em cima da placa */

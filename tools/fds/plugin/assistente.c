@@ -92,11 +92,13 @@ void ia_cancela(void) { if (!pronto_) return; EnterCriticalSection(&cs); Interlo
 char *ia_resposta(void) { char *r; if (!pronto_) return NULL; EnterCriticalSection(&cs); r = resp; resp = NULL; if (estado != IA_PENSANDO) estado = IA_LIVRE; LeaveCriticalSection(&cs); return r; }
 int ia_estado(void) { return (int)estado; }
 int ia_fonte(void) { return fonte; }
+int ia_vez(void) { return (int)vez; }
 #else       /* ponytail: fora do Windows a comissão responde só pelos números */
 static int estado;
 int ia_pede(const char *t) { (void)t; estado = IA_FALHOU; return 1; }
 int ia_estado(void) { return estado; }
 int ia_fonte(void) { return 0; }
+int ia_vez(void) { return 0; }
 char *ia_resposta(void) { estado = IA_LIVRE; return NULL; }
 void ia_cancela(void) { estado = IA_LIVRE; }
 #endif
